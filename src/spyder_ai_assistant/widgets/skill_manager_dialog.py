@@ -42,6 +42,7 @@ from qtpy.QtWidgets import (
 from spyder_ai_assistant.utils.skill_enrolment import (
     STATE_DECLINED,
     STATE_ENROLLED,
+    skill_key,
 )
 from spyder_ai_assistant.utils.skill_install import (
     SkillInstallError,
@@ -117,8 +118,20 @@ class SkillManagerDialog(QDialog):
         layout.addWidget(buttons)
 
         self._refresh_all_groups()
+        self._tabs.setCurrentIndex(self._first_useful_tab())
         self._tabs.currentChanged.connect(self._sync_action_buttons)
         self._sync_action_buttons()
+
+    def _first_useful_tab(self):
+        """Return the tab to open on: the first group with anything in it.
+
+        Opening on an empty New tab makes the dialog look broken to someone
+        who came to see what they already have.
+        """
+        for index, (key, _label, _description) in enumerate(GROUP_SPECS):
+            if self._grouped.get(key):
+                return index
+        return 0
 
     # --- construction -------------------------------------------------
 
@@ -188,10 +201,26 @@ class SkillManagerDialog(QDialog):
             self._fill_group(key, records)
             self._tabs.setTabText(index, f"{label} ({len(records)})")
 
+    # What an empty group means, which is not the same thing in each case.
+    EMPTY_GROUP_TEXT = {
+        "new": "Nothing new since you last looked.",
+        "enrolled": "No skills added yet. Add one from the New tab.",
+        "declined": "Nothing ignored.",
+    }
+
     def _fill_group(self, key, records):
-        """Fill one group's list with its records."""
+        """Fill one group's list with its records, or say why it is empty."""
         listing = self._lists[key]
         listing.clear()
+
+        if not records:
+            # A blank box leaves the user wondering whether the list failed to
+            # load; one unselectable line says which of the three it is.
+            placeholder = QListWidgetItem(self.EMPTY_GROUP_TEXT.get(key, ""))
+            placeholder.setFlags(Qt.NoItemFlags)
+            listing.addItem(placeholder)
+            return
+
         for record in records:
             item = QListWidgetItem(self._format_row(record))
             item.setData(RECORD_ROLE, record)
@@ -288,15 +317,20 @@ class SkillManagerDialog(QDialog):
 
         # Move them between groups immediately, so the counts and the lists
         # reflect what Save will do.
+        #
+        # Matched by key, not by object identity: a record read back out of a
+        # QListWidgetItem has been round-tripped through Qt and is a different
+        # dict than the one stored in the group, so an identity check silently
+        # removed nothing and left the skill counted in both groups.
         target = "enrolled" if decision == STATE_ENROLLED else "declined"
-        for record in records:
-            for key in ("new", "enrolled", "declined"):
-                self._grouped[key] = [
-                    existing
-                    for existing in self._grouped.get(key, [])
-                    if existing is not record
-                ]
-            self._grouped.setdefault(target, []).append(record)
+        moved_keys = {skill_key(record) for record in records}
+        for key in ("new", "enrolled", "declined"):
+            self._grouped[key] = [
+                existing
+                for existing in self._grouped.get(key, [])
+                if skill_key(existing) not in moved_keys
+            ]
+        self._grouped.setdefault(target, []).extend(records)
 
         self._refresh_all_groups()
         return True

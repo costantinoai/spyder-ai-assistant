@@ -1446,6 +1446,14 @@ class ChatWidget(PluginMainWidget):
         self._dismissed_skill_keys = frozenset()
         return self.skill_notice
 
+    def set_skill_roots_provider(self, provider):
+        """Scan the skill roots this callable returns instead of the usual set.
+
+        Used by the live validation harness so it reads a fixture tree only.
+        """
+        self._skill_ctrl.set_roots_provider(provider)
+        self.refresh_skills("roots-provider-set")
+
     def set_skill_services(self, project_path_resolver=None, executor=None):
         """Give the skill controller its project and threading dependencies.
 

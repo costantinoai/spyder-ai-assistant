@@ -136,6 +136,17 @@ class SkillController(QObject):
         """Return one invocable skill record by name, or None."""
         return find_skill(self.skills, name)
 
+    def set_roots_provider(self, provider):
+        """Scan the roots this callable returns instead of the standard table.
+
+        A public setter rather than a private attribute a caller pokes at: a
+        live validation harness has to scan a fixture tree and *only* that,
+        or it inherits whatever skills the developer happens to have
+        installed, and ``tasks/lessons.md`` records how quietly a harness
+        assigning to a private attribute fails.
+        """
+        self._roots_provider = provider
+
     # --- scanning -----------------------------------------------------
 
     def refresh(self, reason="manual"):
