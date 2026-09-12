@@ -71,6 +71,9 @@ from spyder_ai_assistant.utils.runtime_bridge import (
     build_runtime_bridge_instructions,
 )
 from spyder_ai_assistant.utils.skill_library import normalize_skill_name
+from spyder_ai_assistant.utils.skill_scripts import (
+    build_skill_script_instructions,
+)
 from spyder_ai_assistant.utils.skill_tools import build_skill_tools_instructions
 from spyder_ai_assistant.utils.slash_commands import (
     COMMAND_CLEAR_SKILL,
@@ -2159,11 +2162,22 @@ class ChatWidget(PluginMainWidget):
         # a skill is attached, and only when that skill actually ships files
         # worth reading. Advertising it in every turn of every session would
         # be instructions about a directory that does not exist.
-        tools_block = build_skill_tools_instructions(
-            self.active_skill_record(session)
-        )
-        if tools_block:
-            return f"{block}\n\n{tools_block}\n\n"
+        record = self.active_skill_record(session)
+        extra = [
+            build_skill_tools_instructions(record),
+            # Only when the skill ships a script *and* the user allows running
+            # one. With it switched off the model is not told the tool exists,
+            # rather than being invited to ask for a certain refusal.
+            build_skill_script_instructions(
+                record,
+                scripts_enabled=bool(
+                    self.get_conf("skill_scripts_enabled", default=True)
+                ),
+            ),
+        ]
+        for section in extra:
+            if section:
+                block = f"{block}\n\n{section}"
         return f"{block}\n\n"
 
     def _build_system_prompt(self, session):

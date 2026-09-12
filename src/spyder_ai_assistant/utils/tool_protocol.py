@@ -68,7 +68,15 @@ TOOL_RUNTIME_EXECUTE_CODE = "runtime.execute_code"
 # kernel, and because it is offered only while a skill is attached.
 TOOL_SKILL_READ_FILE = "skill.read_file"
 
-SKILL_TOOL_NAMES = (TOOL_SKILL_READ_FILE,)
+# Running a script the skill ships. Unlike runtime.execute_code, this one *is*
+# requestable: the point of supporting bundled scripts is that the model can
+# reach for them. The gate is not the vocabulary but the confirmation -- the
+# user is shown the resolved command and the script's text, and nothing runs
+# until they accept. That invariant lives in the plugin, where the only call
+# path to the runner is inside the accepted branch.
+TOOL_SKILL_RUN_SCRIPT = "skill.run_script"
+
+SKILL_TOOL_NAMES = (TOOL_SKILL_READ_FILE, TOOL_SKILL_RUN_SCRIPT)
 
 SKILL_TOOL_PREFIXES = ("skill.",)
 
