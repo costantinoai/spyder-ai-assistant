@@ -503,6 +503,24 @@ class MessageList(QScrollArea):
                 self.append_assistant_message(content)
         self._scroll_to_bottom()
 
+    def toPlainText(self):
+        """Return the whole conversation as plain text.
+
+        The single-document transcript inherited this from QTextEdit, and
+        anything reading a conversation back from outside the widget uses it:
+        validation harnesses assert on it, and it is the only way to see the
+        transcript without reaching into bubbles. Bubbles have to provide it
+        deliberately, so it is part of the contract rather than an accident of
+        the base class.
+
+        The guidance shown on an empty tab is excluded: it is not
+        conversation, and a caller asking for the transcript should not have
+        to filter it out.
+        """
+        return "\n".join(
+            row.bubble.plain_text() for row in self._rows
+        )
+
     # --- code actions -----------------------------------------------------
     def last_code_block(self):
         """The most recent code block, or None when the chat has none."""

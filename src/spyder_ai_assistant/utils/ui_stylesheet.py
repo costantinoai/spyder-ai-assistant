@@ -295,8 +295,11 @@ QDialog#aiChatDialog QGroupBox::title {{
     subcontrol-position: top left;
     left: {tokens.pad}px;
     padding: 0 6px;
-    color: {tokens.dim};
+    /* Not the dim tone the pane's labels use: a group box sits on its own
+       lifted surface, and dim against that is close to unreadable. */
+    color: {tokens.text};
     font-size: {tokens.label_size + 1}px;
+    font-weight: 600;
 }}
 QDialog#aiChatDialog QTabBar::tab {{
     background: transparent;
@@ -316,8 +319,6 @@ QDialog#aiChatDialog QTabBar::tab:hover {{
     color: {tokens.text};
 }}
 QDialog#aiChatDialog QLineEdit,
-QDialog#aiChatDialog QSpinBox,
-QDialog#aiChatDialog QDoubleSpinBox,
 QDialog#aiChatDialog QPlainTextEdit,
 QDialog#aiChatDialog QTextEdit,
 QDialog#aiChatDialog QComboBox {{
@@ -328,6 +329,11 @@ QDialog#aiChatDialog QComboBox {{
     padding: 4px 8px;
     selection-background-color: {tokens.accent_soft};
 }}
+/* Spin boxes are deliberately left to Spyder. They carry their own step
+   buttons and sit in rows whose height the dialog fixes, so styling them
+   here went wrong twice: padding squeezed the text to an unreadable sliver,
+   and a min-height then pushed them over the labels beneath. Spyder's own
+   rules size them correctly, and nothing is gained by restating them. */
 QDialog#aiChatDialog QLineEdit:focus,
 QDialog#aiChatDialog QSpinBox:focus,
 QDialog#aiChatDialog QDoubleSpinBox:focus,

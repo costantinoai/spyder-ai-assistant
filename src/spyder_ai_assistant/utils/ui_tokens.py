@@ -31,6 +31,9 @@ from dataclasses import dataclass, field
 from qtpy.QtGui import QColor, QFontDatabase
 from qtpy.QtWidgets import QApplication
 
+from spyder_ai_assistant.utils.assistant_settings import ASSISTANT_CONF_DEFAULTS
+from spyder_ai_assistant.utils.transcript import resolve_appearance
+
 
 # --- Typography --------------------------------------------------------------
 # Ordered by preference. Clarity at small sizes on a dark ground wants a large
@@ -236,6 +239,21 @@ class UiTokens:
     mono_size: int = 12
     label_size: int = 10
 
+    # Transcript typography is in points; chrome typography above is pixels.
+    chat_font: str = ASSISTANT_CONF_DEFAULTS["chat_font_family"]
+    chat_font_size: int = ASSISTANT_CONF_DEFAULTS["chat_font_size"]
+    chat_line_height: float = ASSISTANT_CONF_DEFAULTS["chat_line_height"]
+    bubble_padding: int = ASSISTANT_CONF_DEFAULTS["bubble_padding"]
+    bubble_radius: int = ASSISTANT_CONF_DEFAULTS["bubble_border_radius"]
+    bubble_spacing: int = ASSISTANT_CONF_DEFAULTS["bubble_spacing"]
+    bubble_corner: int = 5
+    shadow_blur: int = 22
+    shadow_offset: int = 6
+    shadow_alpha: int = 150
+    user_text: str = ""
+    user_label: str = ""
+    theme_colors: dict = field(default_factory=dict)
+
     extra: dict = field(default_factory=dict)
 
 
@@ -269,15 +287,26 @@ def ghost_palette(tokens):
     return foreground, background, underline
 
 
-def build_tokens(theme_colors, is_dark):
+def build_tokens(theme_colors, is_dark, font_size=None, *, appearance=None):
     """Resolve one theme's colour dict into the full token set.
 
     `theme_colors` is the mapping `chat_themes.get_theme_colors` returns, so
     presets and user overrides flow through unchanged and this module never
     needs its own palette.
+
+    Transcript sizes are points, separate from chrome's pixel sizes. Inputs
+    are passed in rather than read from configuration so direct updates use
+    the same settings schema as the pane.
     """
     pane = theme_colors.get("assistant_bg", "#252525" if is_dark else "#f0f0f0")
     accent = theme_colors.get("link_color", "#5ac8fa")
+    values = dict(appearance or {})
+    if font_size is not None:
+        values["chat_font_size"] = font_size
+    values = resolve_appearance(values)
+    family = values["chat_font_family"]
+    if family == "sans-serif":
+        family = resolve_font(UI_FONT_CANDIDATES)
 
     return UiTokens(
         is_dark=is_dark,
@@ -294,4 +323,34 @@ def build_tokens(theme_colors, is_dark):
         control=solve_surface(pane, is_dark, target=1.18),
         code_bg=theme_colors.get("code_block_bg", "#1e1e1e"),
         code_text=theme_colors.get("code_block_text", "#dcdcdc"),
+        chat_font=family,
+        chat_font_size=values["chat_font_size"],
+        chat_line_height=values["chat_line_height"],
+        bubble_padding=values["bubble_padding"],
+        bubble_radius=values["bubble_border_radius"],
+        bubble_spacing=values["bubble_spacing"],
+        shadow_alpha=150 if is_dark else 60,
+        user_text=theme_colors.get("user_text", "#e8ecf6" if is_dark else "#1a1a1a"),
+        user_label=theme_colors.get("user_label", "#8b93a7"),
+        theme_colors=dict(theme_colors),
     )
+
+
+def transcript_theme(tokens, overrides=None):
+    """Derive content surfaces once, preserving explicit color overrides."""
+    theme = dict(tokens.theme_colors)
+    overrides = overrides or {}
+    card = solve_surface(tokens.assistant.mid, tokens.is_dark, target=1.35, lighter=False)
+    derived = {
+        "code_block_bg": card.mid,
+        "inline_code_bg": tint(tokens.accent, 0.18),
+        "inline_code_text": tokens.accent,
+        "lang_label": tokens.dim,
+    }
+    theme.update({key: value for key, value in derived.items() if key not in overrides})
+    # The language label sits on the code card, not the bubble background.
+    if "lang_label" not in overrides and contrast_ratio(
+        QColor(theme["lang_label"]), QColor(theme["code_block_bg"])
+    ) < 4.5:
+        theme["lang_label"] = theme["code_block_text"]
+    return theme

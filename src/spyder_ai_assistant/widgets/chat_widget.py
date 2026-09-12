@@ -1195,7 +1195,13 @@ class ChatWidget(PluginMainWidget):
 
         colors = get_theme_colors(preset, is_dark, overrides)
         self._ui_theme_colors = colors
-        self._ui_tokens = build_tokens(colors, is_dark)
+        # The chat font size is a global appearance setting, so it arrives
+        # here with the palette and reaches every tab at once.
+        try:
+            font_size = self.get_conf("chat_font_size")
+        except Exception:
+            font_size = None
+        self._ui_tokens = build_tokens(colors, is_dark, font_size=font_size)
         self.setStyleSheet(pane_stylesheet(self._ui_tokens))
 
         # Existing transcripts follow the new theme, content included.
