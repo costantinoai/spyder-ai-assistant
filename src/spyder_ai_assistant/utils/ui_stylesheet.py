@@ -315,6 +315,31 @@ QDialog#aiChatDialog QTabBar::tab:hover {{
     background: {states['hover']};
     color: {tokens.text};
 }}
+QDialog#aiChatDialog QTabWidget::pane {{
+    background: {tokens.pane};
+    border: 1px solid {surface.border};
+    border-radius: {tokens.radius}px;
+}}
+QDialog#aiChatDialog QTabWidget > QWidget {{
+    background: transparent;
+}}
+QDialog#aiChatDialog QListWidget {{
+    background: {surface.mid};
+    border: 1px solid {surface.border};
+    border-radius: {tokens.radius_small}px;
+    padding: 4px;
+    color: {tokens.text};
+    font-family: "{tokens.ui_font}";
+    font-size: {tokens.font_size}px;
+}}
+QDialog#aiChatDialog QListWidget::item {{
+    padding: 3px 6px;
+    border-radius: {tokens.radius_small - 4}px;
+}}
+QDialog#aiChatDialog QListWidget::item:selected {{
+    background: {tokens.accent_soft};
+    color: {tokens.text};
+}}
 QDialog#aiChatDialog QLineEdit,
 QDialog#aiChatDialog QSpinBox,
 QDialog#aiChatDialog QDoubleSpinBox,

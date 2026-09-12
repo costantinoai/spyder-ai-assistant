@@ -28,6 +28,7 @@ from spyder_ai_assistant.utils.skill_enrolment import (
 from spyder_ai_assistant.utils.skill_library import (
     DEFAULT_MAX_SKILL_BODY_CHARS,
     build_skill_prompt_block,
+    default_install_dir,
     discover_skill_roots,
     find_skill,
     list_installed_skills,
@@ -57,11 +58,17 @@ class SkillController(QObject):
         *,
         project_path_resolver=None,
         settings_resolver=None,
+        roots_provider=None,
         executor=None,
         enrolment_path=None,
         parent=None,
     ):
         super().__init__(parent)
+        # Returns the roots to scan, overriding the standard table. Exists so
+        # a test or a validation harness can scan a fixture tree *only*: the
+        # default table includes the developer's own ~/.claude/skills, and a
+        # test that inherits those is neither isolated nor reproducible.
+        self._roots_provider = roots_provider
         # Returns the active project root, or "" when none is open. Project
         # skills come and go with the project, so this is asked per scan
         # rather than captured once.
@@ -115,6 +122,16 @@ class SkillController(QObject):
         """Return the current enrolment mapping."""
         return self._enrolment
 
+    @property
+    def install_dir(self):
+        """Return the directory installs are written to.
+
+        The plugin's own, never another tool's: this is where the Manage
+        Skills dialog copies a folder or an archive, and the only place a
+        skill may be deleted from.
+        """
+        return self._settings().get("skill_install_dir") or default_install_dir()
+
     def find(self, name):
         """Return one invocable skill record by name, or None."""
         return find_skill(self.skills, name)
@@ -138,18 +155,22 @@ class SkillController(QObject):
             logger.debug("Skill scan already in flight; skipping %s scan", reason)
             return False
 
-        project_path = self._resolve_project_path()
-        extra_dirs = self._settings().get("skill_extra_dirs") or ()
-        logger.info("Scanning for installed skills (%s)", reason)
+        # Resolved here, before any thread is involved: it reads the active
+        # Spyder project, which is GUI state. The scan that follows is plain
+        # filesystem work and does not care which thread it runs on.
+        roots = self._resolve_roots()
+        logger.info(
+            "Scanning %d skill roots (%s)", len(roots), reason
+        )
 
         if self._executor is None:
-            self._apply_scan_result(_scan_skills(project_path, extra_dirs))
+            self._apply_scan_result(_scan_skills(roots))
             return True
 
         self._scan_in_flight = True
         try:
             self._executor.submit(
-                lambda: _scan_skills(project_path, extra_dirs),
+                lambda: _scan_skills(roots),
                 self._on_scan_finished,
             )
         except Exception as error:
@@ -281,6 +302,21 @@ class SkillController(QObject):
         except (TypeError, ValueError):
             return DEFAULT_MAX_SKILL_BODY_CHARS
 
+    def _resolve_roots(self):
+        """Return the roots to scan: the injected ones, or the standard table."""
+        if self._roots_provider is not None:
+            try:
+                return list(self._roots_provider() or ())
+            except Exception as error:
+                logger.warning("Skill roots provider failed: %s", error)
+                return []
+
+        return discover_skill_roots(
+            project_path=self._resolve_project_path() or None,
+            extra_dirs=self._settings().get("skill_extra_dirs") or (),
+            install_dir=self._settings().get("skill_install_dir") or None,
+        )
+
     def _resolve_project_path(self):
         """Return the active project root, or "" when none is open."""
         try:
@@ -290,17 +326,13 @@ class SkillController(QObject):
             return ""
 
 
-def _scan_skills(project_path, extra_dirs):
-    """Discover skills. Runs on a worker thread, so it touches no Qt state.
+def _scan_skills(roots):
+    """Read the given roots. Runs on a worker thread, so it touches no Qt state.
 
     Returns the roots alongside the records because the manage dialog reports
     which directories were looked at, including the ones that do not exist --
     "no skills found" is a different message from "nowhere to look".
     """
-    roots = discover_skill_roots(
-        project_path=project_path or None,
-        extra_dirs=extra_dirs,
-    )
     result = list_installed_skills(roots)
-    result["roots"] = roots
+    result["roots"] = list(roots)
     return result

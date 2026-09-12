@@ -26,7 +26,8 @@ from qtpy.QtGui import QColor
 from spyder.utils.icon_manager import ima
 from qtpy.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QSplitter, QPushButton, QComboBox, QLabel,
-    QFileDialog, QMenu, QSizePolicy, QTabWidget, QToolButton,
+    QDialog, QFileDialog, QMenu, QSizePolicy, QTabWidget, QToolButton,
+    QWidget,
 )
 
 from spyder.api.widgets.main_widget import PluginMainWidget
@@ -84,7 +85,9 @@ from spyder_ai_assistant.utils.slash_commands import (
     RESOLUTION_UNKNOWN,
     resolve_slash_input,
 )
+from spyder_ai_assistant.utils.skill_enrolment import describe_collection
 from spyder_ai_assistant.widgets.skill_controller import SkillController
+from spyder_ai_assistant.widgets.skill_manager_dialog import SkillManagerDialog
 from spyder_ai_assistant.widgets.slash_popup import SlashPopupController
 from spyder_ai_assistant.utils.ui_stylesheet import (
     apply_dialog_theme,
@@ -488,6 +491,7 @@ class ChatWidget(PluginMainWidget):
         content_layout.addWidget(splitter)
         content_layout.addLayout(controls_layout)
         content_layout.addWidget(self.provider_issue_label)
+        content_layout.addWidget(self._build_skill_notice())
         footer = QHBoxLayout()
         # Kept as an attribute: it is the one place the active skill and the
         # "/" affordance are shown. The pane deliberately does not grow a
@@ -547,6 +551,7 @@ class ChatWidget(PluginMainWidget):
             parent=self,
         )
         self._skill_ctrl.sig_skills_changed.connect(self._on_skills_changed)
+        self._skill_ctrl.sig_new_skills_found.connect(self._on_new_skills_found)
 
         # The "/" popup. Given a callable rather than a list of skills: the
         # invocable set changes as scans finish and as the user enrols
@@ -1404,6 +1409,39 @@ class ChatWidget(PluginMainWidget):
 
     # --- Skills -------------------------------------------------------
 
+    def _build_skill_notice(self):
+        """Return the hidden notice row that offers newly found skills.
+
+        A row rather than a permanent control: it exists only while there is
+        something to review, so the pane keeps its working space. It follows
+        the provider-issue label's precedent of reporting in the pane itself,
+        which is where the user is looking.
+        """
+        self.skill_notice = QWidget(self)
+        self.skill_notice.setVisible(False)
+        notice_layout = QHBoxLayout(self.skill_notice)
+        notice_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.skill_notice_label = QLabel("", self.skill_notice)
+        self.skill_notice_label.setObjectName("aiChatProviderIssue")
+        self.skill_notice_label.setWordWrap(True)
+        notice_layout.addWidget(self.skill_notice_label, stretch=1)
+
+        review_button = QPushButton("Review", self.skill_notice)
+        review_button.clicked.connect(self._open_manage_skills)
+        notice_layout.addWidget(review_button)
+
+        dismiss_button = QPushButton("Not now", self.skill_notice)
+        dismiss_button.clicked.connect(self._dismiss_skill_notice)
+        notice_layout.addWidget(dismiss_button)
+
+        # Which skills the row is currently offering, and which set the user
+        # has already waved away. Compared as sets so installing a *different*
+        # skill later still gets announced.
+        self._pending_skill_keys = frozenset()
+        self._dismissed_skill_keys = frozenset()
+        return self.skill_notice
+
     def set_skill_services(self, project_path_resolver=None, executor=None):
         """Give the skill controller its project and threading dependencies.
 
@@ -1927,23 +1965,66 @@ class ChatWidget(PluginMainWidget):
         return True
 
     def _open_manage_skills(self):
-        """Open the Manage Skills dialog.
+        """Open the Skills dialog and apply whatever the user decided.
 
-        The dialog itself arrives with the enrolment UI; until then the
-        command reports what was found, which is still the useful answer to
-        "what skills do I have".
+        The dialog collects decisions and writes nothing itself, so a
+        cancelled review changes nothing and one save covers the whole pass.
         """
-        session = self._active_session
-        if session is None:
+        dialog = self._create_skill_manager_dialog()
+        if dialog.exec_() != QDialog.Accepted:
+            # Dismissing the review is itself an answer for now: the banner
+            # stays quiet, and the skills are still listed as new next time.
+            self._dismiss_skill_notice()
             return False
 
-        grouped = self._skill_ctrl.grouped
-        session.display.append_info(
-            f"Skills: {len(grouped['enrolled'])} available, "
-            f"{len(grouped['new'])} awaiting review, "
-            f"{len(grouped['declined'])} ignored."
-        )
+        for decision, records in dialog.decisions().items():
+            if records:
+                self._skill_ctrl.apply_decisions(records, decision)
+
+        self._dismiss_skill_notice()
+        if dialog.installed_skills():
+            # A freshly installed skill is not in the last scan's results.
+            self.refresh_skills("skills-installed")
         return True
+
+    def _create_skill_manager_dialog(self):
+        """Build the Skills dialog. Separated so a harness can drive it."""
+        return SkillManagerDialog(
+            self._skill_ctrl.grouped,
+            roots=self._skill_ctrl.roots,
+            shadowed=self._skill_ctrl.shadowed_skills,
+            install_dir=self._skill_ctrl.install_dir,
+            tokens=getattr(self, "_ui_tokens", None),
+            parent=self,
+        )
+
+    def _on_new_skills_found(self, grouped):
+        """Offer newly found skills through the notice row, once.
+
+        A scan that finds skills the user has never been asked about is worth
+        surfacing -- otherwise installing a skill in Claude Code and finding
+        nothing here is a mystery -- but it is not worth a modal on a
+        lifecycle path, which is what interrupts the user and, per
+        ``tasks/lessons.md``, hangs live validation runs.
+        """
+        keys = frozenset(
+            record.get("resolved_directory", "") for record in grouped.get("new", ())
+        )
+        if not keys or keys == self._dismissed_skill_keys:
+            # Already dismissed this exact set; re-showing it would be nagging.
+            return False
+
+        self._pending_skill_keys = keys
+        self.skill_notice_label.setText(
+            f"{describe_collection(grouped)}. Review to make them available."
+        )
+        self.skill_notice.setVisible(True)
+        return True
+
+    def _dismiss_skill_notice(self):
+        """Hide the notice and remember which skills it was offering."""
+        self._dismissed_skill_keys = self._pending_skill_keys
+        self.skill_notice.setVisible(False)
 
     def _send_prompt_text(self, text):
         """Append one user prompt to the active session and dispatch it."""
