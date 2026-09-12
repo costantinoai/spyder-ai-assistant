@@ -388,6 +388,38 @@ def apply_dialog_theme(dialog, tokens):
     return True
 
 
+def slash_popup_qss(tokens: UiTokens):
+    """The "/" popup above the composer.
+
+    Styled explicitly rather than from the palette: the list never takes
+    focus, so Qt would draw its selection in the Inactive colour group and
+    the highlighted row -- the one Enter acts on -- would be the hardest row
+    to see. It floats over the transcript, so it gets the control surface and
+    a hairline rather than the pane colour.
+    """
+    surface = tokens.control
+    return f"""
+SlashPopup {{
+    background: {surface.mid};
+    border: 1px solid {surface.border};
+    border-radius: {tokens.radius_small}px;
+    padding: 4px;
+    color: {tokens.text};
+    font-family: "{tokens.ui_font}";
+    font-size: {tokens.font_size}px;
+    outline: none;
+}}
+SlashPopup::item {{
+    border-radius: {tokens.radius_small - 4}px;
+    padding: 2px 6px;
+}}
+SlashPopup::item:selected {{
+    background: {tokens.accent_soft};
+    color: {tokens.text};
+}}
+"""
+
+
 def pane_stylesheet(tokens: UiTokens):
     """The whole pane in one sheet: transcript, composer, controls, tabs."""
     return "".join((
@@ -398,4 +430,5 @@ def pane_stylesheet(tokens: UiTokens):
         combo_qss(tokens),
         tabs_qss(tokens),
         labels_qss(tokens),
+        slash_popup_qss(tokens),
     ))

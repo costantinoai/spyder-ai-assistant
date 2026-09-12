@@ -22,6 +22,7 @@ from uuid import uuid4
 from datetime import datetime
 
 from qtpy.QtCore import QEvent, Qt, Signal, QThread
+from qtpy.QtGui import QColor
 from spyder.utils.icon_manager import ima
 from qtpy.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QSplitter, QPushButton, QComboBox, QLabel,
@@ -84,6 +85,7 @@ from spyder_ai_assistant.utils.slash_commands import (
     resolve_slash_input,
 )
 from spyder_ai_assistant.widgets.skill_controller import SkillController
+from spyder_ai_assistant.widgets.slash_popup import SlashPopupController
 from spyder_ai_assistant.utils.ui_stylesheet import (
     apply_dialog_theme,
     pane_stylesheet,
@@ -546,6 +548,16 @@ class ChatWidget(PluginMainWidget):
         )
         self._skill_ctrl.sig_skills_changed.connect(self._on_skills_changed)
 
+        # The "/" popup. Given a callable rather than a list of skills: the
+        # invocable set changes as scans finish and as the user enrols
+        # things, and the popup must never show a stale list.
+        self._slash_popup = SlashPopupController(
+            self.chat_input,
+            self,
+            skills_provider=lambda: self.available_skills,
+            parent=self,
+        )
+
         # Main thread → worker: dispatch work requests via signals
         self.sig_send_chat.connect(self._worker.send_chat)
         self.sig_list_models.connect(self._worker.list_models)
@@ -591,6 +603,9 @@ class ChatWidget(PluginMainWidget):
         # The context label's width changes with the dock, so its elision
         # has to be recomputed from the stored full text.
         self._apply_context_elision()
+        # The popup is placed against the input's geometry, which just moved.
+        if getattr(self, "_slash_popup", None) is not None:
+            self._slash_popup.reposition_or_hide()
 
     def _apply_action_row_style(self, panel_width):
         """Apply the responsive tool-button style to the action row."""
@@ -1164,6 +1179,16 @@ class ChatWidget(PluginMainWidget):
         colors = get_theme_colors(preset, is_dark, overrides)
         self._ui_tokens = build_tokens(colors, is_dark)
         self.setStyleSheet(pane_stylesheet(self._ui_tokens))
+        # The popup's secondary text is painted by a delegate, which cannot
+        # read it from the stylesheet, so it is handed over explicitly.
+        if getattr(self, "_slash_popup", None) is not None:
+            # The accent itself, not accent_soft: that token is a CSS
+            # rgba() string, which QColor cannot parse. The delegate applies
+            # its own alpha to make the wash.
+            self._slash_popup.set_theme_colors(
+                QColor(self._ui_tokens.dim),
+                QColor(self._ui_tokens.accent),
+            )
 
     def changeEvent(self, event):
         """Follow Spyder's own light/dark swap, which arrives as a palette change."""
