@@ -42,6 +42,7 @@ from spyder_ai_assistant.utils.context import (
     build_action_prompt,
 )
 from spyder_ai_assistant.utils.background_tools import BackgroundToolExecutor
+from spyder_ai_assistant.utils.skill_tools import SkillToolsService
 from spyder_ai_assistant.utils.context_service import EditorContextService
 from spyder_ai_assistant.utils.spyder_plugins import safe_get_plugin
 from spyder_ai_assistant.utils.project_tools import (
@@ -280,6 +281,12 @@ class AIChatPlugin(SpyderDockablePlugin):
         # Worker pool for tool calls that are pure I/O. Project searches and
         # git commands used to run inside the chat turn's Qt slot and froze
         # the IDE for as long as they took.
+        # Reads the files bundled with whichever skill the active chat tab
+        # has attached, scoped to that skill's own directory.
+        self._skill_tools = SkillToolsService(
+            active_skill_resolver=self._resolve_active_skill_record,
+            enabled_resolver=lambda: bool(self.get_conf("skills_enabled", True)),
+        )
         self._background_tools = BackgroundToolExecutor(self)
         # Skills: the widget owns the controller, but only the plugin can
         # reach Spyder's project plugin and the worker pool, so both are
@@ -489,6 +496,9 @@ class AIChatPlugin(SpyderDockablePlugin):
             project_executor=partial(
                 self._submit_project_tool_request, on_result=on_result
             ),
+            skill_executor=partial(
+                self._submit_skill_tool_request, on_result=on_result
+            ),
         )
 
     def _run_runtime_tool_request(self, request, on_result):
@@ -522,6 +532,57 @@ class AIChatPlugin(SpyderDockablePlugin):
             partial(self._project_tools.run_prepared, prepared),
             partial(self._deliver_project_tool_result, prepared, on_result),
         )
+
+    def _submit_skill_tool_request(self, request, on_result):
+        """Run one read of the attached skill's files on a worker thread.
+
+        Same shape as the project path above and for the same reason: only
+        resolving *which* skill is attached reads GUI state, and the file
+        access that follows is plain I/O that must not block the IDE.
+        """
+        prepared = self._skill_tools.prepare_request(request)
+        if prepared.result is not None:
+            # No skill attached, skills switched off, or an unknown tool.
+            on_result(prepared.result)
+            return
+        logger.info(
+            "Running skill tool %s for skill '%s' on a worker thread",
+            prepared.tool,
+            prepared.skill_name,
+        )
+        self._background_tools.submit(
+            partial(self._skill_tools.run_prepared, prepared),
+            partial(self._deliver_skill_tool_result, prepared, on_result),
+        )
+
+    def _deliver_skill_tool_result(self, prepared, on_result, output, error):
+        """Hand one worker's skill-tool outcome back to the chat turn."""
+        if error is not None:
+            logger.error(
+                "Skill tool %s failed on its worker thread: %s",
+                prepared.tool,
+                error,
+            )
+            on_result(
+                self._skill_tools.error_result(
+                    prepared.tool,
+                    f"{prepared.tool} failed: {error}",
+                    root=prepared.root,
+                )
+            )
+            return
+        on_result(output)
+
+    def _resolve_active_skill_record(self):
+        """Return the skill attached to the active chat tab, or None.
+
+        Asked per request rather than cached: the user can detach a skill or
+        switch tabs between one turn and the next.
+        """
+        widget = self.get_widget()
+        if widget is None:
+            return None
+        return widget.active_skill_record()
 
     def _deliver_project_tool_result(self, prepared, on_result, output, error):
         """Hand one worker's project-tool outcome back to the chat turn."""

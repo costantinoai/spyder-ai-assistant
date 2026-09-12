@@ -71,6 +71,7 @@ from spyder_ai_assistant.utils.runtime_bridge import (
     build_runtime_bridge_instructions,
 )
 from spyder_ai_assistant.utils.skill_library import normalize_skill_name
+from spyder_ai_assistant.utils.skill_tools import build_skill_tools_instructions
 from spyder_ai_assistant.utils.slash_commands import (
     COMMAND_CLEAR_SKILL,
     COMMAND_EXPORT,
@@ -1497,6 +1498,16 @@ class ChatWidget(PluginMainWidget):
         session = session or self._active_session
         return str(getattr(session, "active_skill_name", "") or "")
 
+    def active_skill_record(self, session=None):
+        """Return the record of the skill attached to one tab, or None.
+
+        The plugin asks for this when the model requests one of the skill's
+        own files: the tool is scoped to that skill's directory, so the
+        answer to "which skill" is what bounds the read.
+        """
+        name = self.active_skill_name(session)
+        return self._skill_ctrl.find(name) if name else None
+
     def set_active_skill(self, name, arguments="", session=None):
         """Attach one skill to a tab; returns True when something changed.
 
@@ -2141,7 +2152,19 @@ class ChatWidget(PluginMainWidget):
             return ""
 
         block = resolved["block"]
-        return f"{block}\n\n" if block else ""
+        if not block:
+            return ""
+
+        # The tool for reading the skill's own files is advertised only while
+        # a skill is attached, and only when that skill actually ships files
+        # worth reading. Advertising it in every turn of every session would
+        # be instructions about a directory that does not exist.
+        tools_block = build_skill_tools_instructions(
+            self.active_skill_record(session)
+        )
+        if tools_block:
+            return f"{block}\n\n{tools_block}\n\n"
+        return f"{block}\n\n"
 
     def _build_system_prompt(self, session):
         """Build the system prompt plus the current editor/project context."""
