@@ -81,7 +81,7 @@ def build_debug_prompt(action, user_text="", context_label=""):
 
 def build_export_markdown(messages, model_name="", context_label="",
                           runtime_context=None, prompt_preset_label="",
-                          inference_metadata=None):
+                          inference_metadata=None, skill_name=""):
     """Render one conversation plus metadata as Markdown."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     lines = [f"# AI Chat Export — {timestamp}\n"]
@@ -90,6 +90,11 @@ def build_export_markdown(messages, model_name="", context_label="",
         lines.append(f"**Model:** {model_name}")
     if prompt_preset_label:
         lines.append(f"**Chat mode:** {prompt_preset_label}")
+    # Recorded next to the chat mode because it is the same kind of fact: it
+    # changes what the model was told, so an exported answer is only
+    # reproducible if the export says which skill was attached.
+    if skill_name:
+        lines.append(f"**Skill:** {skill_name}")
     inference_lines = _build_inference_metadata_lines(inference_metadata or {})
     lines.extend(inference_lines)
     if context_label:

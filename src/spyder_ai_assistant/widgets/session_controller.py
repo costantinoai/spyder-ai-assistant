@@ -101,6 +101,14 @@ class ChatSession:
         self.prompt_preset_id = record["prompt_preset_id"]
         self.temperature_override = record["temperature_override"]
         self.max_tokens_override = record["max_tokens_override"]
+        # The skill attached to this tab, and whatever was typed after its
+        # name. Deliberately *not* part of the persisted record: a skill is
+        # sticky for the life of one tab's conversation, but a new tab and a
+        # session reopened from history start with none. That also keeps the
+        # session state file free of a reference to a directory that may
+        # belong to another tool, or to a project that is no longer open.
+        self.active_skill_name = ""
+        self.active_skill_arguments = ""
 
     def touch(self):
         """Refresh the session updated timestamp after a state change."""

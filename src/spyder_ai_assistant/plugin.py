@@ -281,6 +281,16 @@ class AIChatPlugin(SpyderDockablePlugin):
         # git commands used to run inside the chat turn's Qt slot and froze
         # the IDE for as long as they took.
         self._background_tools = BackgroundToolExecutor(self)
+        # Skills: the widget owns the controller, but only the plugin can
+        # reach Spyder's project plugin and the worker pool, so both are
+        # injected the way the context provider above is. The scan itself
+        # goes to that pool rather than running here: it reads other tools'
+        # skill directories and possibly a project on a synced path, and
+        # neither belongs on Spyder's startup path.
+        widget.set_skill_services(
+            project_path_resolver=self._get_active_project_path,
+            executor=self._background_tools,
+        )
         self._mcp_server = None
         self._mcp_bridge = SpyderMCPBridge(
             self,
@@ -1153,11 +1163,23 @@ class AIChatPlugin(SpyderDockablePlugin):
         """Switch persisted chat state when a project is opened."""
         self._context_service.invalidate_project()
         self._switch_chat_session_scope(project_path, restore=True)
+        # A project can carry its own skills in .claude/skills (or Codex's or
+        # OpenCode's equivalent), so opening one changes what is available.
+        self._refresh_widget_skills("project-opened")
 
     def _on_project_closed(self, _project_path):
         """Return persisted chat state to the global scope when closing."""
         self._context_service.invalidate_project()
         self._switch_chat_session_scope(None, restore=True)
+        # The project's own skills go away with it; a tab still holding one
+        # is told on its next turn rather than silently losing it.
+        self._refresh_widget_skills("project-closed")
+
+    def _refresh_widget_skills(self, reason):
+        """Ask the chat pane to re-scan the skill directories."""
+        widget = self.get_widget()
+        if widget is not None:
+            widget.refresh_skills(reason)
 
     def _resolve_chat_session_storage_path(self, project_path=None):
         """Resolve the persistence file for the given project scope."""
