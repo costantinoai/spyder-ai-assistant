@@ -42,6 +42,9 @@ dependencies = [
     "mcp>=1.26.0,<2",
     "starlette>=0.27",
     "uvicorn>=0.31.1",
+    # Skill files carry YAML frontmatter, including folded block scalars, so
+    # the parser has to be a real YAML one rather than a key/value split.
+    "PyYAML>=6",
 ]
 
 [project.optional-dependencies]

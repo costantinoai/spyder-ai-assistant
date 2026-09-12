@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass
 
 from spyder_ai_assistant.mcp.settings import (
@@ -27,6 +28,7 @@ from spyder_ai_assistant.utils.provider_profiles import (
     normalize_provider_profiles,
     serialize_provider_profiles,
 )
+from spyder_ai_assistant.utils.skill_library import DEFAULT_MAX_SKILL_BODY_CHARS
 
 
 # DEFAULT_OLLAMA_HOST is imported above from utils.constants and re-exported
@@ -108,6 +110,19 @@ DEFAULT_PROVIDER_PROFILES = "[]"
 DEFAULT_OPENAI_COMPATIBLE_BASE_URL = ""
 DEFAULT_OPENAI_COMPATIBLE_API_KEY = ""
 
+# Skills. The body cap is not duplicated here: skill_library owns it, having
+# set it by measuring the skills actually installed on a developer machine.
+DEFAULT_SKILLS_ENABLED = True
+# Extra skill directories, one per line. Empty by default because the
+# provider directories (Claude, Codex, OpenCode) are already scanned.
+DEFAULT_SKILL_EXTRA_DIRS = ""
+DEFAULT_SKILL_MAX_BODY_CHARS = DEFAULT_MAX_SKILL_BODY_CHARS
+# A skill may ship scripts. Running one always needs explicit confirmation,
+# so the switch controls whether the model may ask at all.
+DEFAULT_SKILL_SCRIPTS_ENABLED = True
+DEFAULT_SKILL_SCRIPT_TIMEOUT_S = 30
+DEFAULT_SKILL_SCRIPT_MAX_BYTES = 65_536
+
 
 ASSISTANT_CONF_DEFAULTS = {
     "ollama_host": DEFAULT_OLLAMA_HOST,
@@ -156,6 +171,12 @@ ASSISTANT_CONF_DEFAULTS = {
     "idle_completion_delay_ms": DEFAULT_IDLE_COMPLETION_DELAY_MS,
     "post_accept_completion_delay_ms": DEFAULT_POST_ACCEPT_COMPLETION_DELAY_MS,
     "native_popup_policy": DEFAULT_NATIVE_POPUP_POLICY,
+    "skills_enabled": DEFAULT_SKILLS_ENABLED,
+    "skill_extra_dirs": DEFAULT_SKILL_EXTRA_DIRS,
+    "skill_max_body_chars": DEFAULT_SKILL_MAX_BODY_CHARS,
+    "skill_scripts_enabled": DEFAULT_SKILL_SCRIPTS_ENABLED,
+    "skill_script_timeout_s": DEFAULT_SKILL_SCRIPT_TIMEOUT_S,
+    "skill_script_max_bytes": DEFAULT_SKILL_SCRIPT_MAX_BYTES,
 }
 
 # Numeric bounds for the options the settings dialog edits with spin boxes.
@@ -178,6 +199,12 @@ ASSISTANT_OPTION_RANGES = {
     "post_accept_completion_delay_ms": (0, 1000),
     # Enforced by ``normalize_mcp_port``; repeated here for the dialog widget.
     "mcp_port": (1, 65535),
+    # A skill body under ~1000 characters would truncate almost every real
+    # skill; the ceiling is a whole small-model context and is there to stop a
+    # typo, not to be used.
+    "skill_max_body_chars": (1_000, 200_000),
+    "skill_script_timeout_s": (1, 300),
+    "skill_script_max_bytes": (1_024, 1_048_576),
 }
 
 # Options every editor's ghost text manager reads directly (the plugin pushes
@@ -302,6 +329,23 @@ def _normalize_provider_profiles_value(raw_profiles):
     return serialize_provider_profiles(normalized)
 
 
+def parse_skill_extra_dirs(value):
+    """Return the extra skill directories as a tuple of paths.
+
+    Stored as one directory per line, which is what a multi-line text box in
+    the settings dialog produces and what a user can paste into. Blank lines
+    are dropped rather than becoming the current working directory, and ``~``
+    is expanded here so no caller has to remember to.
+    """
+    lines = str(value or "").replace("\r\n", "\n").split("\n")
+    directories = []
+    for line in lines:
+        cleaned = line.strip()
+        if cleaned:
+            directories.append(os.path.expanduser(cleaned))
+    return tuple(directories)
+
+
 @dataclass(frozen=True, slots=True)
 class AssistantSettings:
     """Canonical normalized assistant settings snapshot."""
@@ -348,6 +392,12 @@ class AssistantSettings:
     idle_completion_delay_ms: int = DEFAULT_IDLE_COMPLETION_DELAY_MS
     native_popup_policy: str = DEFAULT_NATIVE_POPUP_POLICY
     post_accept_completion_delay_ms: int = DEFAULT_POST_ACCEPT_COMPLETION_DELAY_MS
+    skills_enabled: bool = DEFAULT_SKILLS_ENABLED
+    skill_extra_dirs: str = DEFAULT_SKILL_EXTRA_DIRS
+    skill_max_body_chars: int = DEFAULT_SKILL_MAX_BODY_CHARS
+    skill_scripts_enabled: bool = DEFAULT_SKILL_SCRIPTS_ENABLED
+    skill_script_timeout_s: int = DEFAULT_SKILL_SCRIPT_TIMEOUT_S
+    skill_script_max_bytes: int = DEFAULT_SKILL_SCRIPT_MAX_BYTES
 
     @classmethod
     def from_mapping(cls, values=None):
@@ -409,6 +459,39 @@ class AssistantSettings:
             mcp_enabled=_normalize_bool(
                 values.get("mcp_enabled", True),
                 True,
+            ),
+            skills_enabled=_normalize_bool(
+                values.get("skills_enabled", DEFAULT_SKILLS_ENABLED),
+                DEFAULT_SKILLS_ENABLED,
+            ),
+            skill_extra_dirs=_normalize_string(
+                values.get("skill_extra_dirs", DEFAULT_SKILL_EXTRA_DIRS),
+                DEFAULT_SKILL_EXTRA_DIRS,
+            ),
+            skill_max_body_chars=bounded_int(
+                values.get("skill_max_body_chars", DEFAULT_SKILL_MAX_BODY_CHARS),
+                DEFAULT_SKILL_MAX_BODY_CHARS,
+                *ASSISTANT_OPTION_RANGES["skill_max_body_chars"],
+            ),
+            skill_scripts_enabled=_normalize_bool(
+                values.get(
+                    "skill_scripts_enabled", DEFAULT_SKILL_SCRIPTS_ENABLED
+                ),
+                DEFAULT_SKILL_SCRIPTS_ENABLED,
+            ),
+            skill_script_timeout_s=bounded_int(
+                values.get(
+                    "skill_script_timeout_s", DEFAULT_SKILL_SCRIPT_TIMEOUT_S
+                ),
+                DEFAULT_SKILL_SCRIPT_TIMEOUT_S,
+                *ASSISTANT_OPTION_RANGES["skill_script_timeout_s"],
+            ),
+            skill_script_max_bytes=bounded_int(
+                values.get(
+                    "skill_script_max_bytes", DEFAULT_SKILL_SCRIPT_MAX_BYTES
+                ),
+                DEFAULT_SKILL_SCRIPT_MAX_BYTES,
+                *ASSISTANT_OPTION_RANGES["skill_script_max_bytes"],
             ),
             mcp_host=normalize_mcp_host(
                 values.get("mcp_host", DEFAULT_MCP_HOST)
