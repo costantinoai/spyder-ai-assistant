@@ -23,6 +23,8 @@ from collections import OrderedDict
 
 from qtpy.QtGui import QColor
 
+from spyder_ai_assistant.utils.assistant_settings import ASSISTANT_CONF_DEFAULTS
+
 # Highlighted code is cached per (language, style, code). While a response
 # streams, every already-closed code block in it is re-rendered about 30
 # times a second even though it can no longer change; highlighting measured
@@ -46,6 +48,52 @@ def escape_html(text):
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
+
+
+# --- Links -------------------------------------------------------------------
+# Both patterns run on text that is already HTML-escaped, so a literal quote
+# or angle bracket appears as an entity and ends the URL. \x00 and \x01 are
+# the pipeline's own placeholder delimiters and never part of a URL.
+_URL_CHAR = r"(?:(?!&lt;|&gt;|&quot;)[^\s()\x00\x01])"
+# [label](url): only http(s) targets. Message text is model output, so it must
+# not be able to create one of the transcript's action anchors (apply://,
+# copy://) or point at a local file. One level of balanced brackets is allowed
+# in the URL, as in https://en.wikipedia.org/wiki/Python_(language).
+_MARKDOWN_LINK_RE = re.compile(
+    r"\[([^\[\]\n]+)\]"
+    rf"\((https?://{_URL_CHAR}*(?:\({_URL_CHAR}*\){_URL_CHAR}*)*)\)"
+)
+_BARE_URL_RE = re.compile(r"https?://(?:(?!&lt;|&gt;|&quot;|\s|\x00|\x01).)+")
+_LINK_TOKEN_RE = re.compile(r"\x01(\d+)\x01")
+# Characters that end a sentence rather than a URL when they come last.
+_URL_TRAILING_PUNCTUATION = ".,;:!?"
+_TRAILING_ENTITY_RE = re.compile(r"&[#\w]+;$")
+
+
+def split_url_tail(url):
+    """Split a matched bare URL into the link and the prose that follows it.
+
+    A greedy match also takes the punctuation after the URL: the bracket
+    closing ``(see https://example.org)`` or the full stop ending a sentence.
+    Those belong to the sentence. A closing bracket is kept only while the
+    URL itself opened one, and a ``;`` that ends an HTML entity (``&amp;``)
+    is part of the URL, not punctuation.
+    """
+    end = len(url)
+    while end > 0:
+        last = url[end - 1]
+        head = url[:end]
+        if last in _URL_TRAILING_PUNCTUATION:
+            if last == ";" and _TRAILING_ENTITY_RE.search(head):
+                break
+            end -= 1
+        elif last == ")" and head.count(")") > head.count("("):
+            end -= 1
+        elif last == "]" and head.count("]") > head.count("["):
+            end -= 1
+        else:
+            break
+    return url[:end], url[end:]
 
 
 def unescape_html(text):
@@ -199,9 +247,10 @@ class MarkdownRenderer:
         renderer.update(theme=new_theme)
     """
 
-    def __init__(self, theme, *, code_font_family="Courier New",
-                 code_font_size=9, pygments_style_dark="monokai",
-                 pygments_style_light="default", is_dark=False,
+    def __init__(self, theme, *, code_font_family=ASSISTANT_CONF_DEFAULTS["code_font_family"],
+                 code_font_size=ASSISTANT_CONF_DEFAULTS["code_font_size"],
+                 pygments_style_dark=ASSISTANT_CONF_DEFAULTS["pygments_style_dark"],
+                 pygments_style_light=ASSISTANT_CONF_DEFAULTS["pygments_style_light"], is_dark=False,
                  highlight_cache_max=_HIGHLIGHT_CACHE_MAX):
         """Store the appearance configuration the pipeline renders with.
 
@@ -503,6 +552,11 @@ class MarkdownRenderer:
                 if list_indent_stack:
                     output_lines.append(close_list_stack(list_indent_stack))
                     list_indent_stack = []
+                    # The list brings its own margin, and the breaks above it
+                    # are trimmed for that reason (trim_before_block). A
+                    # spacer here would put a whole empty line below the list
+                    # and none above it.
+                    continue
                 # Only add spacing if we have prior content (avoid leading <br>)
                 if output_lines:
                     output_lines.append("<br>")
@@ -805,15 +859,18 @@ class MarkdownRenderer:
     def apply_inline_formatting(self, text):
         """Apply inline markdown formatting to a text fragment.
 
-        Handles bold, italic, strikethrough, and bare URLs. This is
-        called on individual lines or cell contents after block-level
-        processing, so it never sees fenced code blocks.
+        Handles links, bold, italic and strikethrough. This is called on
+        individual lines or cell contents after block-level processing, so
+        it never sees fenced code blocks.
 
         Order of operations matters:
-        1. Bold (**text**) — must come before italic to avoid conflict
-        2. Italic (*text* and _text_) — single asterisk/underscore
-        3. Strikethrough (~~text~~)
-        4. Bare URLs (https://... or http://...)
+        1. Links ([label](url) and bare URLs) are found first and set aside
+           behind placeholders, so the emphasis rules below cannot read the
+           underscores or asterisks of a URL as markup
+        2. Bold (**text**) — must come before italic to avoid conflict
+        3. Italic (*text* and _text_) — single asterisk/underscore
+        4. Strikethrough (~~text~~)
+        5. The link placeholders are replaced by their anchors
 
         Inline code has already been extracted to placeholders, so
         backtick patterns will not appear in the input.
@@ -824,6 +881,8 @@ class MarkdownRenderer:
         Returns:
             The text with inline markdown converted to HTML tags.
         """
+        text, link_parts = self._set_links_aside(text)
+
         # Bold: **text** -> <b>text</b>
         # Uses non-greedy match to handle multiple bold spans on one line
         text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
@@ -850,22 +909,50 @@ class MarkdownRenderer:
         # the expected line-through text decoration.
         text = re.sub(r"~~(.+?)~~", r"<s>\1</s>", text)
 
-        # Bare URLs: convert http:// and https:// URLs to clickable links.
-        # Only matches URLs that are not already inside HTML tags (the
-        # code block placeholders use \x00 delimiters, not angle brackets).
-        # The pattern matches non-whitespace, non-null sequences after
-        # the protocol prefix. We use a negative lookahead to stop before
-        # HTML entity sequences that represent angle brackets or quotes
-        # (since the text has been HTML-escaped). Regular `&amp;` in
-        # query strings is allowed to pass through.
-        link_color = self.theme["link_color"]
-        text = re.sub(
-            r'(https?://(?:(?!&lt;|&gt;|&quot;|\s|\x00).)+)',
-            f'<a href="\\1" style="color:{link_color};">\\1</a>',
-            text,
+        # Put the anchors back now that emphasis has been applied around
+        # (and, for a markdown link's label, inside) them.
+        return _LINK_TOKEN_RE.sub(
+            lambda match: link_parts[int(match.group(1))], text
         )
 
-        return text
+    def _set_links_aside(self, text):
+        """Replace every link in ``text`` by placeholders; return both.
+
+        Returns the text with ``\x01<n>\x01`` tokens and the list of HTML
+        fragments they stand for. A markdown link keeps its label in the
+        text between an opening and a closing token, so the label still
+        receives bold and italic; a bare URL is set aside whole, because its
+        visible text is the URL and must not be reformatted.
+        """
+        parts = []
+        link_color = self.theme["link_color"]
+
+        def token(html):
+            """Store one HTML fragment and return the token standing for it."""
+            parts.append(html)
+            return f"\x01{len(parts) - 1}\x01"
+
+        def anchor_open(url):
+            """Opening tag of a link; ``url`` is already HTML-escaped."""
+            return f'<a href="{url}" style="color:{link_color};">'
+
+        def markdown_link(match):
+            """[label](url) -> an anchor around the still-formattable label."""
+            label, url = match.group(1), match.group(2)
+            if "://" in label:
+                # A label that is itself a URL would be linked a second
+                # time by the bare-URL pass below; keep it as plain text.
+                label = token(label)
+            return token(anchor_open(url)) + label + token("</a>")
+
+        def bare_url(match):
+            """A URL written out in prose -> an anchor showing that URL."""
+            url, tail = split_url_tail(match.group(0))
+            return token(f"{anchor_open(url)}{url}</a>") + tail
+
+        text = _MARKDOWN_LINK_RE.sub(markdown_link, text)
+        text = _BARE_URL_RE.sub(bare_url, text)
+        return text, parts
 
     def code_card_is_dark(self):
         """Return True when the theme's code block background is dark."""
