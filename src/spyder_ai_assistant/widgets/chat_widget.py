@@ -1163,6 +1163,21 @@ class ChatWidget(PluginMainWidget):
             return
         self.sig_apply_code.emit(code)
 
+
+    def show_apply_refused(self, reason):
+        """Say in the transcript that a reviewed change was not applied.
+
+        Used when the document changed between the review and the apply.
+        A notice, not a message box: the person is in the middle of an
+        edit, and the fix (open the review again) needs no decision here.
+        """
+        session = self._active_session
+        if session is not None:
+            session.display.append_warning(
+                f"The change was not applied. {reason} "
+                "Use Apply again to review it against the current text."
+            )
+
     def _on_starter_action(self, prompt):
         """Prefill the input from a starter link, leaving the send to the user."""
         logger.info("Starter action selected from the empty transcript")
