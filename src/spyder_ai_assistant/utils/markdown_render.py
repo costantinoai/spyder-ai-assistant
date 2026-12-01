@@ -50,6 +50,19 @@ def escape_html(text):
     )
 
 
+# The pipeline sets fragments aside behind placeholders delimited by these
+# two control characters. They never belong in a chat message, and message
+# text is model output: left in, a reply could spell a placeholder itself and
+# have it resolved to another fragment's HTML, or to an index that does not
+# exist. They are removed from the text before anything else runs.
+_PLACEHOLDER_CHARS = str.maketrans("", "", "\x00\x01")
+
+
+def strip_placeholder_chars(text):
+    """Remove the pipeline's own delimiter characters from incoming text."""
+    return text.translate(_PLACEHOLDER_CHARS)
+
+
 # --- Links -------------------------------------------------------------------
 # Both patterns run on text that is already HTML-escaped, so a literal quote
 # or angle bracket appears as an entity and ends the URL. \x00 and \x01 are
@@ -370,8 +383,10 @@ class MarkdownRenderer:
 
         # Escape HTML entities to prevent injection/rendering issues.
         # This must happen before any regex matching so angle brackets
-        # in user text don't create spurious HTML elements.
-        text = escape_html(text)
+        # in user text don't create spurious HTML elements. The placeholder
+        # delimiters go first, so no placeholder below can come from the
+        # message itself.
+        text = escape_html(strip_placeholder_chars(text))
 
         # Protected blocks: code blocks and inline code whose contents
         # must not be transformed by later markdown rules. We replace
@@ -910,10 +925,16 @@ class MarkdownRenderer:
         text = re.sub(r"~~(.+?)~~", r"<s>\1</s>", text)
 
         # Put the anchors back now that emphasis has been applied around
-        # (and, for a markdown link's label, inside) them.
-        return _LINK_TOKEN_RE.sub(
-            lambda match: link_parts[int(match.group(1))], text
-        )
+        # (and, for a markdown link's label, inside) them. Every token here
+        # was written by _set_links_aside; one that names no stored part is
+        # dropped rather than trusted, so a caller that reaches this method
+        # with unclean text cannot make it raise.
+        def restore(match):
+            """The HTML one token stands for, or nothing if it names none."""
+            index = int(match.group(1))
+            return link_parts[index] if index < len(link_parts) else ""
+
+        return _LINK_TOKEN_RE.sub(restore, text)
 
     def _set_links_aside(self, text):
         """Replace every link in ``text`` by placeholders; return both.
@@ -924,6 +945,8 @@ class MarkdownRenderer:
         receives bold and italic; a bare URL is set aside whole, because its
         visible text is the URL and must not be reformatted.
         """
+        # Delimiters already in the text would be mistaken for tokens below.
+        text = text.replace("\x01", "")
         parts = []
         link_color = self.theme["link_color"]
 
