@@ -63,30 +63,33 @@ from spyder_ai_assistant.utils.markdown_render import (
     unescape_html,
 )
 
+from spyder_ai_assistant.utils.transcript import (
+    SCROLL_BOTTOM_THRESHOLD_PX,
+    STARTER_ACTIONS,
+    STREAM_RENDER_INTERVAL_MS,
+    dispatch_anchor,
+    open_web_link,
+    resolve_appearance,
+    split_thinking,
+    thinking_html,
+)
+
 logger = logging.getLogger(__name__)
 
 # Pixel threshold for "near bottom" detection. If the scrollbar is
 # within this many pixels of the maximum, we consider the user to
 # be "at the bottom" and auto-scroll will continue during streaming.
-_SCROLL_BOTTOM_THRESHOLD_PX = 30
+_SCROLL_BOTTOM_THRESHOLD_PX = SCROLL_BOTTOM_THRESHOLD_PX
 
 # Streaming re-renders are coalesced to this cadence (about 30 fps). Tokens
 # arrive far faster than the eye can follow, and every render re-parses the
 # streaming markdown, so rendering each token is pure waste.
-_STREAM_RENDER_INTERVAL_S = 0.033
+_STREAM_RENDER_INTERVAL_S = STREAM_RENDER_INTERVAL_MS / 1000
 
 # Offered in an empty transcript: (link label, prompt). Clicking one
 # prefills the input instead of sending, so the user can edit it first --
 # a starter that fired immediately would spend a model call on a guess.
-_STARTER_ACTIONS = (
-    ("Explain the current file", "Explain what the current file does."),
-    (
-        "Review it for bugs",
-        "Review the current file and explain the riskiest problem you find.",
-    ),
-    ("Add docstrings", "Add docstrings to the functions in the current file."),
-)
-
+_STARTER_ACTIONS = STARTER_ACTIONS
 
 class ChatDisplay(QTextEdit):
     """Read-only text display for the AI chat conversation.
@@ -165,12 +168,13 @@ class ChatDisplay(QTextEdit):
         # Configurable appearance values — initialized to defaults that
         # match the previously-hardcoded values. Updated at runtime via
         # update_appearance() when the user changes settings.
-        self._font_family = "sans-serif"
-        self._font_size = 10        # pt
-        self._line_height = 1.5
-        self._bubble_padding = 12   # px (used as cellpadding)
-        self._bubble_border_radius = 8  # px
-        self._bubble_spacing = 4    # px (vertical margin between bubbles)
+        appearance = resolve_appearance()
+        self._font_family = appearance["chat_font_family"]
+        self._font_size = appearance["chat_font_size"]
+        self._line_height = appearance["chat_line_height"]
+        self._bubble_padding = appearance["bubble_padding"]
+        self._bubble_border_radius = appearance["bubble_border_radius"]
+        self._bubble_spacing = appearance["bubble_spacing"]
 
         # Buffer for accumulating streaming tokens from the LLM
         self._streaming_buffer = ""
@@ -1115,83 +1119,12 @@ class ChatDisplay(QTextEdit):
 
     # --- Thinking/reasoning parsing ---
 
-    def _parse_thinking(self, text):
-        """Split text into thinking and response portions.
-
-        Detects <think>...</think> blocks emitted by reasoning models
-        (Qwen3, DeepSeek, etc.). During streaming, the closing tag may
-        not have arrived yet, so we handle both complete and incomplete
-        thinking blocks.
-
-        Args:
-            text: The accumulated streaming buffer.
-
-        Returns:
-            Tuple of (thinking_text, response_text, thinking_complete):
-            - thinking_text: Content inside <think>...</think>, or "" if none.
-            - response_text: Content after </think>, or the full text if
-              no thinking block was detected.
-            - thinking_complete: True if </think> was found (thinking is done).
-        """
-        # Check if the text starts with a <think> tag (possibly with
-        # leading whitespace/newlines that some models emit)
-        stripped = text.lstrip()
-
-        if not stripped.startswith("<think>"):
-            # No thinking block — everything is response
-            return "", text, False
-
-        # Find where the thinking content starts (after <think>)
-        think_start = text.index("<think>") + len("<think>")
-
-        # Look for the closing </think> tag
-        think_end = text.find("</think>", think_start)
-
-        if think_end == -1:
-            # Thinking is still in progress — no closing tag yet.
-            # Everything after <think> is thinking content, no response yet.
-            thinking_text = text[think_start:]
-            return thinking_text, "", False
-
-        # Thinking is complete — split into thinking and response
-        thinking_text = text[think_start:think_end]
-        # Response starts after </think> and any trailing whitespace/newlines
-        response_text = text[think_end + len("</think>"):].lstrip("\n")
-        return thinking_text, response_text, True
+    _parse_thinking = staticmethod(split_thinking)
 
     def _wrap_thinking(self, thinking_text, label="Thinking..."):
-        """Render a thinking block as a dimmed, styled HTML section.
-
-        Uses a table cell with a left border to visually distinguish
-        reasoning from the final answer (similar to Cursor's thinking UI).
-
-        Args:
-            thinking_text: The raw thinking content from the model.
-            label: Header label ("Thinking..." during streaming, "Thought" when done).
-
-        Returns:
-            HTML string for the thinking block.
-        """
-        t = self._theme
-        # Escape and render with basic markdown (thinking can contain code)
-        escaped_thinking = self._render_markdown(thinking_text)
-
-        # Thinking block font is slightly smaller than the main body
-        think_fs = max(7, self._font_size - 1)
-        think_label_fs = max(7, think_fs - 1)
-        return (
-            f'<table width="100%" cellpadding="8" cellspacing="0"'
-            f' style="margin-top:6px; margin-bottom:2px;">'
-            f'<tr><td style="background-color:{t["thinking_bg"]};'
-            f' color:{t["thinking_text"]};'
-            f' font-family:{self._font_family}; font-size:{think_fs}pt;'
-            f' font-style:italic;'
-            f' border-left:3px solid {t["thinking_border"]};'
-            f' border-radius:4px;">'
-            f'<b style="font-style:normal; font-size:{think_label_fs}pt;">'
-            f'{label}</b><br>'
-            f'{escaped_thinking}'
-            f'</td></tr></table>'
+        """Reasoning shares the same parser and presentation as bubble views."""
+        return thinking_html(
+            self._renderer, thinking_text, label, self._font_family, self._font_size
         )
 
     # --- Markdown pipeline (delegated to MarkdownRenderer) ---
@@ -1300,51 +1233,8 @@ class ChatDisplay(QTextEdit):
         return True
 
     def _activate_anchor(self, anchor):
-        """Run the action behind one anchor; return whether it was handled.
-
-        Shared by the mouse and the keyboard so both routes cannot drift
-        apart:
-        - starter://<index> -> emit sig_starter_action with its prompt
-        - apply://<index>   -> emit sig_apply_code_requested
-        - copy://<index>    -> copy the code to the system clipboard
-        """
-        # Starter links carry a prompt for the input, not a code block.
-        if anchor.startswith("starter://"):
-            try:
-                starter_index = int(anchor[len("starter://"):])
-            except ValueError:
-                return True
-            if 0 <= starter_index < len(_STARTER_ACTIONS):
-                self.sig_starter_action.emit(_STARTER_ACTIONS[starter_index][1])
-            return True
-
-        # Parse the action and code block index from the URL
-        if anchor.startswith("apply://"):
-            prefix = "apply://"
-        elif anchor.startswith("copy://"):
-            prefix = "copy://"
-        else:
-            # Not one of ours: let the caller fall through to Qt, which
-            # handles ordinary links and text selection.
-            return False
-
-        # A malformed or stale index is still one of our anchors, so it
-        # counts as handled: doing nothing is the intended outcome, and
-        # reporting otherwise would make a click select text underneath
-        # and a keypress reach the base class.
-        try:
-            index = int(anchor[len(prefix):])
-            if not (0 <= index < len(self._code_blocks)):
-                return True
-        except (ValueError, IndexError):
-            return True
-
-        code = self._code_blocks[index]
-
-        if prefix == "apply://":
-            self.sig_apply_code_requested.emit(code)
-        elif prefix == "copy://":
-            # Copy code to the system clipboard
-            clipboard = QApplication.clipboard()
-            clipboard.setText(code)
-        return True
+        """Dispatch the same actions, and open web links, as the bubble view."""
+        return dispatch_anchor(
+            anchor, self._code_blocks, QApplication.clipboard().setText,
+            self.sig_apply_code_requested.emit, self.sig_starter_action.emit,
+        ) or open_web_link(anchor)

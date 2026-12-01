@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Chat messages now use rounded widget bubbles with gradients and shadows.
+  The default chat font is 12 points; saved font preferences are preserved.
+- Appearance changes update existing messages, reasoning, notices and empty-tab
+  guidance. Font family, font size, line height, padding, radius and spacing
+  apply to the bubble transcript, including direct appearance updates.
+- The empty-tab starter prompts read the same in both transcript views:
+  "Explain this file", "Find a bug" and "Write a docstring".
+- The default code font is 11 points (was 9), one below the chat font; a
+  saved code font size is kept.
+- Links and inline code are drawn in a shade of the accent that reads as text
+  on the bubble they sit in, the user's bubble included, in every preset.
+- A message taller than about one screen is drawn without its drop shadow.
+  The shadow's cost grows with the bubble's height, and it made long replies
+  slow to stream and to scroll.
+
+### Fixed
+
+- Streaming updates are batched, at most about 30 a second, and preserve
+  the reader's scroll position. Following the reply uses the final layout
+  height, and the scroll-to-bottom button resumes following.
+- A long reply no longer stalls the pane while it streams: the pause between
+  redraws follows what the last redraw cost. Measured in a live Spyder, a
+  540-line reply fed at model pace took 85 s to show instead of 338 s.
+- Error and warning notices are marked on their label and edge in the
+  preset's own colours again; in the bubble transcript they looked like
+  ordinary messages.
+- A bulleted or numbered list is no longer followed by an extra empty line.
+- Reasoning tags are displayed separately and code inside reasoning never
+  receives Copy or Apply actions. Restyling preserves active streams and
+  code-action indices.
+- Transcript actions share their URL parsing and support keyboard activation
+  with Return, Enter and Space. Explicit content-color overrides are preserved.
+- Copy and Apply act on the right code block in conversations with more than
+  256 code blocks; from the 257th on they used to reach an earlier block.
+- Markdown links (`[text](url)`) are rendered as links, and a web address
+  no longer swallows the bracket or full stop that follows it. Web links open
+  in the browser; message text cannot create links to anything else.
+- Bubbles no longer end with an empty line under their text or under a closing
+  code block.
+- The language label and unhighlighted code are readable on the code card in
+  light presets.
+
 ## 0.8.0 - 2026-09-12
 
 ### Added

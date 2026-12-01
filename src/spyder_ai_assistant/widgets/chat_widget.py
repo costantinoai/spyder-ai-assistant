@@ -67,12 +67,12 @@ from spyder_ai_assistant.utils.prompt_library import (
 from spyder_ai_assistant.utils.runtime_bridge import (
     build_runtime_bridge_instructions,
 )
-from spyder_ai_assistant.utils.markdown_render import MarkdownRenderer
+from spyder_ai_assistant.utils.transcript import resolve_appearance
 from spyder_ai_assistant.utils.ui_stylesheet import (
     apply_dialog_theme,
     pane_stylesheet,
 )
-from spyder_ai_assistant.utils.ui_tokens import build_tokens, solve_surface, tint
+from spyder_ai_assistant.utils.ui_tokens import build_tokens
 from spyder_ai_assistant.widgets.message_bubble import MessageList
 from spyder_ai_assistant.utils.chat_workflows import (
     DEBUG_ACTION_LABELS,
@@ -1109,59 +1109,27 @@ class ChatWidget(PluginMainWidget):
 
     def _apply_current_appearance(self, display):
         """Apply all current appearance config values to one ChatDisplay."""
-        kwargs = {"is_dark": is_dark_interface()}
+        display.update_appearance(**self._current_appearance())
+
+    def _current_appearance(self):
+        """Read configuration once through the shared appearance schema."""
+        values = {"is_dark": is_dark_interface()}
         for key in self._APPEARANCE_KEYS:
             try:
-                kwargs[key] = self.get_conf(key)
+                values[key] = self.get_conf(key)
             except Exception:
-                pass  # key not in config yet — use display default
-        if kwargs:
-            display.update_appearance(**kwargs)
-
-    def _transcript_theme(self, tokens, colors):
-        """Theme for a bubble's content, with code surfaces re-derived.
-
-        The preset's code and inline-code colours were authored for an opaque
-        bubble. On a gradient surface they read muddy: solarized light came
-        out olive on khaki with inline chips that were almost invisible. So
-        derive those few keys from the surface the code actually sits on, and
-        leave every other colour to the preset.
-        """
-        theme = dict(colors)
-        # A code card sits *inside* a bubble, so it separates from the bubble
-        # rather than from the pane, and always recedes: lifting it on a dark
-        # theme made the card light enough that the highlighter chose its light
-        # palette, giving navy keywords on a dark block.
-        card = solve_surface(
-            tokens.assistant.mid, tokens.is_dark, target=1.35, lighter=False
-        )
-        theme["code_block_bg"] = card.mid
-        theme["inline_code_bg"] = tint(tokens.accent, 0.18)
-        theme["inline_code_text"] = tokens.accent
-        theme["lang_label"] = tokens.dim
-        return theme
+                pass  # Older configuration uses the schema's defaults.
+        return resolve_appearance(values)
 
     def _make_transcript(self, parent=None):
-        """Build one transcript: message bubbles with their own renderer.
+        """Every tab owns a renderer, including the first tab during setup."""
+        return MessageList(
+            parent=parent,
+            appearance=self._current_appearance(),
+            tokens=getattr(self, "_ui_tokens", None),
+        )
 
-        Each tab owns its renderer because the renderer carries that tab's
-        code blocks, which the Copy and Apply links index into.
-        """
-        tokens = getattr(self, "_ui_tokens", None)
-        colors = getattr(self, "_ui_theme_colors", {}) or {}
-        renderer = None
-        if tokens is not None:
-            renderer = MarkdownRenderer(
-                self._transcript_theme(tokens, colors),
-                code_font_family=self.get_conf("code_font_family", default="Courier New"),
-                code_font_size=self.get_conf("code_font_size", default=9),
-                pygments_style_dark=self.get_conf("pygments_style_dark", default="monokai"),
-                pygments_style_light=self.get_conf("pygments_style_light", default="default"),
-                is_dark=tokens.is_dark,
-            )
-        return MessageList(parent=parent, renderer=renderer, tokens=tokens)
-
-    def _apply_ui_theme(self):
+    def _apply_ui_theme(self, **kwargs):
         """Rebuild the pane stylesheet from the active theme.
 
         The transcript themes itself from the same colours, so both surfaces
@@ -1177,42 +1145,26 @@ class ChatWidget(PluginMainWidget):
             return
         self._applying_ui_theme = True
         try:
-            self._rebuild_ui_theme()
+            self._rebuild_ui_theme(**kwargs)
         finally:
             self._applying_ui_theme = False
 
-    def _rebuild_ui_theme(self):
+    def _rebuild_ui_theme(self, **kwargs):
         """Resolve the theme and push it to the chrome and every transcript."""
-        is_dark = is_dark_interface()
-        try:
-            preset = self.get_conf("theme_preset")
-        except Exception:
-            preset = "default"
-        try:
-            overrides = parse_color_overrides(self.get_conf("theme_color_overrides"))
-        except Exception:
-            overrides = {}
-
-        colors = get_theme_colors(preset, is_dark, overrides)
-        self._ui_theme_colors = colors
-        # The chat font size is a global appearance setting, so it arrives
-        # here with the palette and reaches every tab at once.
-        try:
-            font_size = self.get_conf("chat_font_size")
-        except Exception:
-            font_size = None
-        self._ui_tokens = build_tokens(colors, is_dark, font_size=font_size)
-        self.setStyleSheet(pane_stylesheet(self._ui_tokens))
-
-        # Existing transcripts follow the new theme, content included.
-        theme = self._transcript_theme(self._ui_tokens, colors)
+        appearance = resolve_appearance({**self._current_appearance(), **kwargs})
+        is_dark = appearance["is_dark"]
+        colors = get_theme_colors(
+            appearance["theme_preset"], is_dark,
+            parse_color_overrides(appearance["theme_color_overrides"]),
+        )
+        self._ui_tokens = build_tokens(colors, is_dark, appearance=appearance)
+        stylesheet = pane_stylesheet(self._ui_tokens)
+        if stylesheet != self.styleSheet():
+            self.setStyleSheet(stylesheet)
+        # The display owns restyling, source text and code-action registration.
+        # Avoid reaching into its renderer from the pane.
         for session in self._session_ctrl.ordered_sessions():
-            display = session.display
-            renderer = getattr(display, "_renderer", None)
-            if renderer is not None and hasattr(renderer, "update"):
-                renderer.update(theme=theme, is_dark=is_dark)
-            if hasattr(display, "apply_tokens"):
-                display.apply_tokens(self._ui_tokens)
+            session.display.update_appearance(tokens=self._ui_tokens, **appearance)
 
     def changeEvent(self, event):
         """Follow Spyder's own light/dark swap, which arrives as a palette change."""
@@ -1227,11 +1179,7 @@ class ChatWidget(PluginMainWidget):
         changes appearance settings (font, code font, bubble geometry, etc.).
         Iterates all chat sessions and calls update_appearance on each display.
         """
-        for session in self._session_ctrl.ordered_sessions():
-            session.display.update_appearance(**kwargs)
-        # The preset and its overrides also drive the chrome, so the pane
-        # sheet has to be rebuilt from the same change that moved the bubbles.
-        self._apply_ui_theme()
+        self._apply_ui_theme(**kwargs)
 
     def sync_model_selection_from_conf(self):
         """Apply the configured provider/model preference without relisting."""

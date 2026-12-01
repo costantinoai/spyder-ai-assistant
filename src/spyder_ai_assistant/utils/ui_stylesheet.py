@@ -65,6 +65,23 @@ QScrollArea#aiChatTranscript QScrollBar::add-page:vertical,
 QScrollArea#aiChatTranscript QScrollBar::sub-page:vertical {{
     background: transparent;
 }}
+QScrollArea#aiChatTranscript QToolButton#aiChatScrollBottom {{
+    background: {tokens.control.mid};
+    color: {tokens.text};
+    border: 1px solid {tokens.accent_line};
+    border-radius: {tokens.radius_small}px;
+    padding: 0;
+}}
+QScrollArea#aiChatTranscript QToolButton#aiChatScrollBottom:hover,
+QScrollArea#aiChatTranscript QToolButton#aiChatScrollBottom:focus {{
+    background: {tokens.accent_soft};
+}}
+QScrollArea#aiChatTranscript QToolButton#aiChatScrollBottom:pressed {{
+    background: {tint(tokens.accent, 0.22)};
+}}
+QScrollArea#aiChatTranscript QToolButton#aiChatScrollBottom:disabled {{
+    color: {tokens.dim};
+}}
 """
 
 
@@ -78,8 +95,8 @@ ChatInput {{
     border-radius: {tokens.radius}px;
     padding: {tokens.pad - 2}px {tokens.pad}px;
     color: {tokens.text};
-    font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size}px;
+    font-family: "{tokens.chat_font}";
+    font-size: {tokens.chat_font_size}pt;
     selection-background-color: {tokens.accent_soft};
 }}
 ChatInput:focus {{
@@ -110,7 +127,7 @@ QPushButton#aiChatSend {{
     border-radius: {tokens.radius_small}px;
     padding: 6px 18px;
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size}px;
+    font-size: {tokens.chrome_font_size}px;
     font-weight: 600;
 }}
 QPushButton#aiChatSend:hover {{
@@ -130,7 +147,7 @@ QPushButton#aiChatStop {{
     border-radius: {tokens.radius_small}px;
     padding: 6px 16px;
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size}px;
+    font-size: {tokens.chrome_font_size}px;
 }}
 QPushButton#aiChatStop:hover {{
     background: {states['hover']};
@@ -149,7 +166,7 @@ ChatWidget QToolButton {{
     border-radius: {tokens.radius_small}px;
     padding: 5px 9px;
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size - 1}px;
+    font-size: {tokens.chrome_font_size - 1}px;
 }}
 ChatWidget QToolButton:hover {{
     background: {states['hover']};
@@ -181,7 +198,7 @@ ChatWidget QComboBox {{
     border-radius: {tokens.radius_small}px;
     padding: 4px 10px;
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size - 1}px;
+    font-size: {tokens.chrome_font_size - 1}px;
 }}
 ChatWidget QComboBox:hover {{
     border: 1px solid {states['line']};
@@ -226,7 +243,7 @@ ChatWidget QTabBar::tab {{
     padding: 5px 12px;
     margin-right: 4px;
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size - 1}px;
+    font-size: {tokens.chrome_font_size - 1}px;
 }}
 ChatWidget QTabBar::tab:hover {{
     background: {states['hover']};
@@ -250,12 +267,12 @@ ChatWidget QLabel {{
     background: transparent;
     color: {tokens.text};
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size - 1}px;
+    font-size: {tokens.chrome_font_size - 1}px;
 }}
 QLabel#aiChatStatus, QLabel#aiChatHint, QLabel#aiChatContext,
 QLabel#aiChatRuntime {{
     color: {tokens.dim};
-    font-size: {tokens.label_size + 1}px;
+    font-size: {tokens.chrome_label_size + 1}px;
 }}
 QLabel#aiChatProviderIssue {{
     color: {tokens.text};
@@ -263,7 +280,7 @@ QLabel#aiChatProviderIssue {{
     border: 1px solid {tokens.accent_line};
     border-radius: {tokens.radius_small}px;
     padding: 6px 10px;
-    font-size: {tokens.label_size + 1}px;
+    font-size: {tokens.chrome_label_size + 1}px;
 }}
 """
 
@@ -287,7 +304,7 @@ QDialog#aiChatDialog QGroupBox {{
     margin-top: 14px;
     padding: {tokens.pad}px;
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size}px;
+    font-size: {tokens.chrome_font_size}px;
     color: {tokens.text};
 }}
 QDialog#aiChatDialog QGroupBox::title {{
@@ -298,7 +315,7 @@ QDialog#aiChatDialog QGroupBox::title {{
     /* Not the dim tone the pane's labels use: a group box sits on its own
        lifted surface, and dim against that is close to unreadable. */
     color: {tokens.text};
-    font-size: {tokens.label_size + 1}px;
+    font-size: {tokens.chrome_label_size + 1}px;
     font-weight: 600;
 }}
 QDialog#aiChatDialog QTabBar::tab {{
@@ -349,7 +366,7 @@ QDialog#aiChatDialog QPushButton {{
     border-radius: {tokens.radius_small}px;
     padding: 6px 16px;
     font-family: "{tokens.ui_font}";
-    font-size: {tokens.font_size}px;
+    font-size: {tokens.chrome_font_size}px;
 }}
 QDialog#aiChatDialog QPushButton:hover {{
     background: {states['hover']};

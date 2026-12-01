@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 from functools import partial
 
@@ -13,6 +12,7 @@ from spyder_ai_assistant.utils.runtime_bridge import (
     parse_runtime_request,
 )
 from spyder_ai_assistant.utils.tool_protocol import describe_tool_activity
+from spyder_ai_assistant.utils.transcript import split_thinking
 
 logger = logging.getLogger(__name__)
 
@@ -338,8 +338,8 @@ class TurnController:
     @staticmethod
     def strip_thinking(text):
         """Remove ``<think>`` blocks from one model response."""
-        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-        return cleaned.lstrip("\n")
+        _thinking, response, _closed = split_thinking(text)
+        return response.lstrip("\n")
 
     def finish_turn(self):
         """Clear the active generation state."""

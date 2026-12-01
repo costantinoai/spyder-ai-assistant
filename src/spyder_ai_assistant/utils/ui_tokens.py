@@ -26,13 +26,14 @@ wrong to everybody else.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from qtpy.QtGui import QColor, QFontDatabase
 from qtpy.QtWidgets import QApplication
 
 from spyder_ai_assistant.utils.assistant_settings import ASSISTANT_CONF_DEFAULTS
-from spyder_ai_assistant.utils.transcript import resolve_appearance
+from spyder_ai_assistant.utils.transcript import ROLE_USER, resolve_appearance
 
 
 # --- Typography --------------------------------------------------------------
@@ -113,6 +114,60 @@ def contrast_ratio(first, second):
     high = max(relative_luminance(first), relative_luminance(second))
     low = min(relative_luminance(first), relative_luminance(second))
     return (high + 0.05) / (low + 0.05)
+
+
+# --- Readable text -----------------------------------------------------------
+# The contrast body text needs against its background (WCAG AA).
+TEXT_CONTRAST_MIN = 4.5
+_RGBA_RE = re.compile(r"rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)")
+
+
+def composite(color, background):
+    """The opaque colour a possibly translucent ``color`` shows as.
+
+    Tints are written as ``rgba(...)`` strings, and what the eye compares
+    text against is the tint laid over the surface behind it, not the tint
+    alone. Returns a QColor; an opaque ``color`` comes back unchanged.
+    """
+    match = _RGBA_RE.fullmatch(str(color).strip())
+    if not match:
+        return QColor(color)
+    alpha = float(match.group(4))
+    behind = QColor(background)
+    front = [int(match.group(index)) for index in (1, 2, 3)]
+    back = [behind.red(), behind.green(), behind.blue()]
+    return QColor(*[
+        round(over * alpha + under * (1 - alpha))
+        for over, under in zip(front, back)
+    ])
+
+
+def readable_on(color, background, minimum=TEXT_CONTRAST_MIN):
+    """Return ``color`` adjusted until it reads as text on ``background``.
+
+    An accent is chosen to look right as a fill, and measured as text it
+    often fails: the presets' link colours reach 2.0 to 4.1 against the
+    bubbles they sit on. Keep the hue and saturation, which are what make
+    it the accent, and walk the lightness away from the background until
+    the pair reaches ``minimum``. A colour that already passes is returned
+    untouched.
+    """
+    text, behind = QColor(color), QColor(background)
+    if not text.isValid() or contrast_ratio(text, behind) >= minimum:
+        return text.name() if text.isValid() else color
+    hue, saturation, lightness, _alpha = text.getHsl()
+    # Go towards whichever end can reach more contrast with this background.
+    lighter = contrast_ratio(QColor("#ffffff"), behind) >= contrast_ratio(
+        QColor("#000000"), behind
+    )
+    step = 1 if lighter else -1
+    candidate = text
+    while 0 < lightness < 255:
+        lightness += step
+        candidate = QColor.fromHsl(hue, saturation, lightness)
+        if contrast_ratio(candidate, behind) >= minimum:
+            break
+    return candidate.name()
 
 
 # --- Surfaces ----------------------------------------------------------------
@@ -235,18 +290,24 @@ class UiTokens:
     radius_pill: int = 11
     gap: int = 10
     pad: int = 12
-    font_size: int = 13
-    mono_size: int = 12
-    label_size: int = 10
 
-    # Transcript typography is in points; chrome typography above is pixels.
+    # Chrome typography (buttons, tabs, labels, dialogs) is in pixels and
+    # does not follow the chat font size setting.
+    chrome_font_size: int = 13
+    chrome_label_size: int = 10
+
+    # Transcript typography is in points, the unit of the chat font size
+    # setting. Each size has exactly one name here, so a reader never has to
+    # ask which of two fields a widget should use.
     chat_font: str = ASSISTANT_CONF_DEFAULTS["chat_font_family"]
     chat_font_size: int = ASSISTANT_CONF_DEFAULTS["chat_font_size"]
+    chat_label_size: int = 10
     chat_line_height: float = ASSISTANT_CONF_DEFAULTS["chat_line_height"]
     bubble_padding: int = ASSISTANT_CONF_DEFAULTS["bubble_padding"]
     bubble_radius: int = ASSISTANT_CONF_DEFAULTS["bubble_border_radius"]
     bubble_spacing: int = ASSISTANT_CONF_DEFAULTS["bubble_spacing"]
     bubble_corner: int = 5
+    bubble_label_gap: int = 6
     shadow_blur: int = 22
     shadow_offset: int = 6
     shadow_alpha: int = 150
@@ -287,7 +348,7 @@ def ghost_palette(tokens):
     return foreground, background, underline
 
 
-def build_tokens(theme_colors, is_dark, font_size=None, *, appearance=None):
+def build_tokens(theme_colors, is_dark, *, appearance=None):
     """Resolve one theme's colour dict into the full token set.
 
     `theme_colors` is the mapping `chat_themes.get_theme_colors` returns, so
@@ -300,10 +361,7 @@ def build_tokens(theme_colors, is_dark, font_size=None, *, appearance=None):
     """
     pane = theme_colors.get("assistant_bg", "#252525" if is_dark else "#f0f0f0")
     accent = theme_colors.get("link_color", "#5ac8fa")
-    values = dict(appearance or {})
-    if font_size is not None:
-        values["chat_font_size"] = font_size
-    values = resolve_appearance(values)
+    values = resolve_appearance(appearance)
     family = values["chat_font_family"]
     if family == "sans-serif":
         family = resolve_font(UI_FONT_CANDIDATES)
@@ -325,6 +383,9 @@ def build_tokens(theme_colors, is_dark, font_size=None, *, appearance=None):
         code_text=theme_colors.get("code_block_text", "#dcdcdc"),
         chat_font=family,
         chat_font_size=values["chat_font_size"],
+        # The role label above a bubble scales with the text below it, but
+        # never below a size that is still legible.
+        chat_label_size=max(8, round(values["chat_font_size"] * 0.78)),
         chat_line_height=values["chat_line_height"],
         bubble_padding=values["bubble_padding"],
         bubble_radius=values["bubble_border_radius"],
@@ -336,21 +397,55 @@ def build_tokens(theme_colors, is_dark, font_size=None, *, appearance=None):
     )
 
 
-def transcript_theme(tokens, overrides=None):
-    """Derive content surfaces once, preserving explicit color overrides."""
+# Notice levels that must stand out from ordinary assistant messages.
+ALERT_LEVELS = ("error", "warning")
+
+
+def notice_accent(tokens, level):
+    """The colour that marks a notice of ``level`` on its bubble.
+
+    Every preset names a colour for errors and for warnings
+    (``error_label``, ``warning_label``). It is drawn as the bubble's label
+    and edge, so it is solved for contrast against the assistant surface
+    the notice sits on. Other levels, and a theme without the key, use the
+    ordinary accent: an info notice is not an alarm.
+    """
+    color = tokens.theme_colors.get(f"{level}_label") if level in ALERT_LEVELS else None
+    return readable_on(color or tokens.accent, tokens.assistant.mid)
+
+
+def transcript_theme(tokens, overrides=None, role=None):
+    """Derive the colours of a bubble's content, keeping explicit overrides.
+
+    ``role`` names whose bubble the content sits in. The user's bubble has
+    its own surface, so the accent-coloured text inside it (links, inline
+    code) is solved against that surface and not the assistant's: the same
+    blue that reads on a grey bubble disappears on a blue one.
+    """
     theme = dict(tokens.theme_colors)
     overrides = overrides or {}
+    surface = tokens.user if role == ROLE_USER else tokens.assistant
     card = solve_surface(tokens.assistant.mid, tokens.is_dark, target=1.35, lighter=False)
+    # Inline code is accent text on an accent-tinted chip, so its text is
+    # measured against the chip as it shows over the bubble.
+    chip = overrides.get("inline_code_bg", tint(tokens.accent, 0.18))
     derived = {
         "code_block_bg": card.mid,
-        "inline_code_bg": tint(tokens.accent, 0.18),
-        "inline_code_text": tokens.accent,
-        "lang_label": tokens.dim,
+        "inline_code_bg": chip,
+        "inline_code_text": readable_on(tokens.accent, composite(chip, surface.mid)),
+        "link_color": readable_on(tokens.accent, surface.mid),
     }
     theme.update({key: value for key, value in derived.items() if key not in overrides})
-    # The language label sits on the code card, not the bubble background.
-    if "lang_label" not in overrides and contrast_ratio(
-        QColor(theme["lang_label"]), QColor(theme["code_block_bg"])
-    ) < 4.5:
-        theme["lang_label"] = theme["code_block_text"]
+    # The language label and unhighlighted code sit on the code card, which
+    # is derived above. The preset's own colours for them were written for
+    # the preset's own card and can vanish on this one (a pale grey meant
+    # for a dark block, on a light card), so both are solved against the
+    # card that is actually drawn.
+    card_text = {
+        "lang_label": tokens.dim,
+        "code_block_text": theme["code_block_text"],
+    }
+    for key, color in card_text.items():
+        if key not in overrides:
+            theme[key] = readable_on(color, theme["code_block_bg"])
     return theme
