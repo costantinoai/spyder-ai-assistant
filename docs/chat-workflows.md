@@ -244,13 +244,33 @@ Assistant code blocks now expose two actions:
 - `Copy`
 - `Apply...`
 
-`Apply...` opens a preview dialog that:
+`Apply...` opens a review dialog that:
 
 - defaults to `Replace selection` when an editor selection exists
 - otherwise defaults to `Insert at cursor`
-- shows a unified diff preview before any mutation
+- splits the change into its separate edits (hunks) and lists them, all
+  accepted to begin with, so confirming without touching anything applies
+  the whole change
+- shows every hunk with a little unchanged context, its removed lines and
+  its added lines; a rejected hunk stays visible, dimmed
 - lets the user cancel safely
-- groups the final edit into one undo step
+- groups the final edit into one undo step, whether all or some hunks are
+  applied
+
+Keys inside the dialog:
+
+| Key | Does |
+|-----|------|
+| Up / Down in the list | move between changes |
+| Space | accept or reject the change in focus |
+| Alt+Up / Alt+Down | move between changes from anywhere in the dialog |
+| Ctrl+Shift+A | accept all |
+| Ctrl+Shift+R | reject all |
+
+Nothing is written to the editor before the dialog is confirmed. If the
+document changed between the review and the confirmation, nothing is
+applied and the transcript says so; use `Apply...` again to review against
+the current text.
 
 This is intentionally safer than mutating the editor immediately from the chat transcript.
 
@@ -315,8 +335,9 @@ Useful log lines include:
 - `Opened chat history browser for Project scope`
 - `Built exchange delete browser with 3 exchange(s) for session ...`
 - `Opened chat code apply preview for ...`
-- `Accepted chat code apply preview in insert mode`
-- `Accepted chat code apply preview in replace mode`
+- `Accepted chat code apply preview in insert mode (1 of 1 changes)`
+- `Accepted chat code apply preview in replace_definition mode (1 of 2 changes)`
+- `Chat code apply refused: The document changed since the preview.`
 - `Cancelled chat code apply preview`
 - `History browser selected action 'open' for session ...`
 - `History browser selected action 'duplicate' for session ...`

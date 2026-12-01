@@ -42,6 +42,15 @@
 - **Skills** under Assistant Settings > Advanced: the switch, extra skill
   folders, the instruction limit, and whether bundled scripts may run at all
 
+- **Review a change edit by edit.** `Apply...` splits the proposed change into
+  its separate edits and lists them; accept or reject each one, or all at
+  once, and only the accepted ones reach the editor, as a single undo step.
+  Everything starts accepted, so confirming straight away applies the whole
+  change as before. Arrows and Space work in the list; Alt+Up and Alt+Down
+  move between changes from anywhere in the dialog
+- if the document changed between the review and the confirmation, nothing
+  is applied and the transcript says so
+
 ### Changed
 
 - Chat messages now use rounded widget bubbles with gradients and shadows.
