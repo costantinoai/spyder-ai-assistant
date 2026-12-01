@@ -86,6 +86,30 @@ Ask about an error or a variable and the model can read the latest traceback, re
 
 When asked, the model can list, read and search files in your project and look at `git status`, diffs and recent commits. Access is read-only, stays inside the project folder and skips `.git`, virtual environments and build output. Turn it off in **Assistant Settings > Advanced > Project access**.
 
+### Skills
+
+Type `/` in the chat box for your installed skills and the chat commands. Picking a skill attaches its instructions to that tab until you detach them.
+
+Skills are read from the folders Claude Code, Codex and OpenCode already use, so one folder works everywhere. A skill found on your machine is only offered, never enabled: **Review** adds the ones you want.
+
+<details>
+<summary>Where skills come from, and what a skill may do</summary>
+
+Scanned in this order, and the first skill of a given name wins:
+
+| Scope | Folders |
+|---|---|
+| Project | `.claude/skills/`, `.codex/skills/`, `.opencode/skills/` in the open project |
+| You | `~/.config/spyder-py3/ai-assistant-skills/`, `~/.claude/skills/`, `~/.codex/skills/`, `~/.config/opencode/skills/`, installed Claude plugins, plus anything you add under **Assistant Settings > Advanced > Skills** |
+
+A skill is a folder with a `SKILL.md` holding YAML frontmatter (`name` and `description` are required) and markdown instructions, per the [Agent Skills specification](https://agentskills.io/specification). Anything else beside it -- `references/`, `scripts/`, `assets/` -- the model may read by relative path when the instructions point at it.
+
+`/skills` opens the Skills dialog: add, ignore, reveal a folder, or install one from a folder or a `.zip` (installs go to the plugin's own folder, never into another tool's). Ignoring leaves the files alone, since they belong to the other tool.
+
+If a skill ships a script, the model can ask to run it and you are shown the command and the script's full text first. Approval is remembered for that exact content, so an edited script asks again. Turn the whole thing off under **Assistant Settings > Advanced > Skills**.
+
+</details>
+
 ### Sessions
 
 Chats save automatically: per project in `.spyproject/ai-assistant/chat-sessions.json`, otherwise in Spyder's config folder. **Sessions** opens a history browser to search, reopen, duplicate or delete past chats.

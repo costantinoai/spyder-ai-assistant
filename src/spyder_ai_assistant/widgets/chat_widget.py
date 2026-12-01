@@ -23,10 +23,12 @@ from uuid import uuid4
 from datetime import datetime
 
 from qtpy.QtCore import QEvent, Qt, Signal, QThread
+from qtpy.QtGui import QColor
 from spyder.utils.icon_manager import ima
 from qtpy.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QSplitter, QPushButton, QComboBox, QLabel,
-    QFileDialog, QMenu, QSizePolicy, QTabWidget, QToolButton,
+    QDialog, QFileDialog, QMenu, QSizePolicy, QTabWidget, QToolButton,
+    QWidget,
 )
 
 from spyder.api.widgets.main_widget import PluginMainWidget
@@ -35,7 +37,9 @@ from spyder.config.gui import is_dark_interface
 from spyder_ai_assistant.backend.worker import ChatWorker
 from spyder_ai_assistant.utils.assistant_settings import (
     ASSISTANT_APPEARANCE_KEYS,
+    DEFAULT_SKILL_MAX_BODY_CHARS,
     AssistantSettings,
+    parse_skill_extra_dirs,
 )
 from spyder_ai_assistant.utils.chat_inference import (
     describe_chat_inference_source,
@@ -67,6 +71,29 @@ from spyder_ai_assistant.utils.prompt_library import (
 from spyder_ai_assistant.utils.runtime_bridge import (
     build_runtime_bridge_instructions,
 )
+from spyder_ai_assistant.utils.skill_library import normalize_skill_name
+from spyder_ai_assistant.utils.skill_scripts import (
+    build_skill_script_instructions,
+)
+from spyder_ai_assistant.utils.skill_tools import build_skill_tools_instructions
+from spyder_ai_assistant.utils.slash_commands import (
+    COMMAND_CLEAR_SKILL,
+    COMMAND_EXPORT,
+    COMMAND_MANAGE_SKILLS,
+    COMMAND_MODE,
+    COMMAND_NEW_TAB,
+    COMMAND_REGENERATE,
+    COMMAND_SESSIONS,
+    COMMAND_TAB_SETTINGS,
+    RESOLUTION_COMMAND,
+    RESOLUTION_SKILL,
+    RESOLUTION_UNKNOWN,
+    resolve_slash_input,
+)
+from spyder_ai_assistant.utils.skill_enrolment import describe_collection
+from spyder_ai_assistant.widgets.skill_controller import SkillController
+from spyder_ai_assistant.widgets.skill_manager_dialog import SkillManagerDialog
+from spyder_ai_assistant.widgets.slash_popup import SlashPopupController
 from spyder_ai_assistant.utils.transcript import resolve_appearance
 from spyder_ai_assistant.utils.ui_stylesheet import (
     apply_dialog_theme,
@@ -477,13 +504,17 @@ class ChatWidget(PluginMainWidget):
         content_layout.addWidget(splitter)
         content_layout.addLayout(controls_layout)
         content_layout.addWidget(self.provider_issue_label)
+        content_layout.addWidget(self._build_skill_notice())
         footer = QHBoxLayout()
-        input_hint = QLabel("Enter to send · Shift+Enter for a new line")
-        input_hint.setObjectName("aiChatHint")
-        hint_font = input_hint.font()
+        # Kept as an attribute: it is the one place the active skill and the
+        # "/" affordance are shown. The pane deliberately does not grow a
+        # chip row or another button for either.
+        self.input_hint = QLabel(self._input_hint_text())
+        self.input_hint.setObjectName("aiChatHint")
+        hint_font = self.input_hint.font()
         hint_font.setPointSizeF(max(8, hint_font.pointSizeF() - 1))
-        input_hint.setFont(hint_font)
-        footer.addWidget(input_hint)
+        self.input_hint.setFont(hint_font)
+        footer.addWidget(self.input_hint)
         footer.addStretch()
         footer.addWidget(self.status_label)
         content_layout.addLayout(footer)
@@ -523,6 +554,27 @@ class ChatWidget(PluginMainWidget):
         # A tool call can finish on a worker thread, so the turn resumes
         # through this callback rather than from the response handler.
         self._turn_ctrl.runtime_continuation = self._continue_turn_after_tool
+
+        # Skills: discovery, the enrolment collection and the active skill.
+        # Created here so the "/" popup works even if the plugin never gets
+        # around to injecting a project resolver or a worker executor; those
+        # arrive through set_skill_services().
+        self._skill_ctrl = SkillController(
+            settings_resolver=self._skill_settings,
+            parent=self,
+        )
+        self._skill_ctrl.sig_skills_changed.connect(self._on_skills_changed)
+        self._skill_ctrl.sig_new_skills_found.connect(self._on_new_skills_found)
+
+        # The "/" popup. Given a callable rather than a list of skills: the
+        # invocable set changes as scans finish and as the user enrols
+        # things, and the popup must never show a stale list.
+        self._slash_popup = SlashPopupController(
+            self.chat_input,
+            self,
+            skills_provider=lambda: self.available_skills,
+            parent=self,
+        )
 
         # Main thread → worker: dispatch work requests via signals
         self.sig_send_chat.connect(self._worker.send_chat)
@@ -569,6 +621,9 @@ class ChatWidget(PluginMainWidget):
         # The context label's width changes with the dock, so its elision
         # has to be recomputed from the stored full text.
         self._apply_context_elision()
+        # The popup is placed against the input's geometry, which just moved.
+        if getattr(self, "_slash_popup", None) is not None:
+            self._slash_popup.reposition_or_hide()
 
     def _apply_action_row_style(self, panel_width):
         """Apply the responsive tool-button style to the action row."""
@@ -599,21 +654,25 @@ class ChatWidget(PluginMainWidget):
 
         metadata = self._chat_option_metadata(session)
         mode = get_chat_prompt_preset(getattr(session, "prompt_preset_id", None))
+        skill_name = self.active_skill_name(session)
         has_override = (
             metadata["temperature_source"] == "override"
             or metadata["num_predict_source"] == "override"
             or mode["id"] != normalize_chat_prompt_preset(None)
+            # An attached skill changes what the model is told, so it belongs
+            # in the same marker as the other per-tab deviations rather than
+            # earning a control of its own.
+            or bool(skill_name)
         )
         self.chat_settings_btn.setText("Settings*" if has_override else "Settings")
-        self.chat_settings_btn.setToolTip(
-            "\n".join(
-                [
-                    "Settings for the assistant and this chat tab.",
-                    "A * marks a tab whose settings differ from the defaults.",
-                    self._build_chat_settings_tooltip(metadata),
-                ]
-            )
-        )
+        tooltip_lines = [
+            "Settings for the assistant and this chat tab.",
+            "A * marks a tab whose settings differ from the defaults.",
+            self._build_chat_settings_tooltip(metadata),
+        ]
+        if skill_name:
+            tooltip_lines.append(f"Active skill: {skill_name}")
+        self.chat_settings_btn.setToolTip("\n".join(tooltip_lines))
 
     def _sync_session_menu_button(self, session=None):
         """Refresh the session-menu tooltip from the active session/scope."""
@@ -634,6 +693,9 @@ class ChatWidget(PluginMainWidget):
         """Refresh the shared per-tab controls from the active session."""
         self._sync_chat_settings_button(session=session)
         self._sync_session_menu_button(session=session)
+        # The footer hint names the active skill, and the skill is per tab, so
+        # it has to follow a tab switch like the other shared controls.
+        self._sync_input_hint(session)
         if hasattr(self, "send_btn"):
             self._sync_send_controls()
 
@@ -1025,6 +1087,7 @@ class ChatWidget(PluginMainWidget):
                             session.prompt_preset_id
                         )["label"],
                         inference_metadata=self._chat_option_metadata(session),
+                        skill_name=self.active_skill_name(session),
                     )
                 )
             self.status_label.setText(
@@ -1161,6 +1224,16 @@ class ChatWidget(PluginMainWidget):
         stylesheet = pane_stylesheet(self._ui_tokens)
         if stylesheet != self.styleSheet():
             self.setStyleSheet(stylesheet)
+        # The popup's secondary text is painted by a delegate, which cannot
+        # read it from the stylesheet, so it is handed over explicitly.
+        if getattr(self, "_slash_popup", None) is not None:
+            # The accent itself, not accent_soft: that token is a CSS
+            # rgba() string, which QColor cannot parse. The delegate applies
+            # its own alpha to make the wash.
+            self._slash_popup.set_theme_colors(
+                QColor(self._ui_tokens.dim),
+                QColor(self._ui_tokens.accent),
+            )
         # The display owns restyling, source text and code-action registration.
         # Avoid reaching into its renderer from the pane.
         for session in self._session_ctrl.ordered_sessions():
@@ -1373,6 +1446,179 @@ class ChatWidget(PluginMainWidget):
         self._sync_chat_settings_button(session)
         self._notify_session_state_changed("prompt-preset")
         return True
+
+    # --- Skills -------------------------------------------------------
+
+    def _build_skill_notice(self):
+        """Return the hidden notice row that offers newly found skills.
+
+        A row rather than a permanent control: it exists only while there is
+        something to review, so the pane keeps its working space. It follows
+        the provider-issue label's precedent of reporting in the pane itself,
+        which is where the user is looking.
+        """
+        self.skill_notice = QWidget(self)
+        self.skill_notice.setVisible(False)
+        notice_layout = QHBoxLayout(self.skill_notice)
+        notice_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.skill_notice_label = QLabel("", self.skill_notice)
+        self.skill_notice_label.setObjectName("aiChatProviderIssue")
+        self.skill_notice_label.setWordWrap(True)
+        notice_layout.addWidget(self.skill_notice_label, stretch=1)
+
+        review_button = QPushButton("Review", self.skill_notice)
+        review_button.clicked.connect(self._open_manage_skills)
+        notice_layout.addWidget(review_button)
+
+        dismiss_button = QPushButton("Not now", self.skill_notice)
+        dismiss_button.clicked.connect(self._dismiss_skill_notice)
+        notice_layout.addWidget(dismiss_button)
+
+        # Which skills the row is currently offering, and which set the user
+        # has already waved away. Compared as sets so installing a *different*
+        # skill later still gets announced.
+        self._pending_skill_keys = frozenset()
+        self._dismissed_skill_keys = frozenset()
+        return self.skill_notice
+
+    def set_skill_roots_provider(self, provider):
+        """Scan the skill roots this callable returns instead of the usual set.
+
+        Used by the live validation harness so it reads a fixture tree only.
+        """
+        self._skill_ctrl.set_roots_provider(provider)
+        self.refresh_skills("roots-provider-set")
+
+    def set_skill_services(self, project_path_resolver=None, executor=None):
+        """Give the skill controller its project and threading dependencies.
+
+        Injected by the plugin the way ``set_context_provider`` is: the widget
+        cannot reach Spyder's project plugin or own the background executor,
+        and skills must still work (minus project scope) if this is never
+        called.
+        """
+        if project_path_resolver is not None:
+            self._skill_ctrl._project_path_resolver = project_path_resolver
+        if executor is not None:
+            self._skill_ctrl._executor = executor
+        self.refresh_skills("services-attached")
+
+    def refresh_skills(self, reason="manual"):
+        """Re-scan the skill directories. Returns True when a scan started."""
+        return self._skill_ctrl.refresh(reason)
+
+    @property
+    def skill_controller(self):
+        """Return the skill controller, for the plugin and the harnesses."""
+        return self._skill_ctrl
+
+    @property
+    def available_skills(self):
+        """Return the skills the ``/`` popup may offer (enrolled only)."""
+        return self._skill_ctrl.skills
+
+    def _skill_settings(self):
+        """Return the skill-related settings the controller asks for.
+
+        Read through ``get_conf`` on demand rather than cached, so switching
+        skills off or adding a directory takes effect on the next scan without
+        a restart.
+        """
+        return {
+            "skills_enabled": bool(self.get_conf("skills_enabled", default=True)),
+            "skill_extra_dirs": parse_skill_extra_dirs(
+                self.get_conf("skill_extra_dirs", default="")
+            ),
+            "skill_max_body_chars": self.get_conf(
+                "skill_max_body_chars",
+                default=DEFAULT_SKILL_MAX_BODY_CHARS,
+            ),
+        }
+
+    def _on_skills_changed(self):
+        """React to the set of invocable skills changing."""
+        self._sync_input_hint()
+
+    def active_skill_name(self, session=None):
+        """Return the name of the skill attached to one tab, or ""."""
+        session = session or self._active_session
+        return str(getattr(session, "active_skill_name", "") or "")
+
+    def active_skill_record(self, session=None):
+        """Return the record of the skill attached to one tab, or None.
+
+        The plugin asks for this when the model requests one of the skill's
+        own files: the tool is scoped to that skill's directory, so the
+        answer to "which skill" is what bounds the read.
+        """
+        name = self.active_skill_name(session)
+        return self._skill_ctrl.find(name) if name else None
+
+    def set_active_skill(self, name, arguments="", session=None):
+        """Attach one skill to a tab; returns True when something changed.
+
+        Mirrors ``set_prompt_preset``: normalize, skip a no-op, touch the
+        session, log it, and refresh the two places a tab's deviations from
+        the defaults are shown.
+
+        The skill stays attached for the rest of the tab's conversation rather
+        than for one turn. A per-turn skill would vanish in the middle of a
+        tool round-trip and would be missing from a regenerated answer, which
+        is exactly when the user expects the instructions to still apply. It
+        is held in memory only: a new tab, and a session restored from disk,
+        deliberately start with no skill.
+        """
+        session = session or self._active_session
+        if session is None:
+            return False
+
+        normalized = normalize_skill_name(name)
+        argument_text = str(arguments or "").strip()
+        unchanged = (
+            getattr(session, "active_skill_name", "") == normalized
+            and getattr(session, "active_skill_arguments", "") == argument_text
+        )
+        if unchanged:
+            return False
+
+        session.active_skill_name = normalized
+        session.active_skill_arguments = argument_text
+        session.touch()
+        logger.info(
+            "Active skill set to '%s' for session %s",
+            normalized or "<none>",
+            session.session_id,
+        )
+        self._sync_chat_settings_button(session)
+        self._sync_input_hint(session)
+        return True
+
+    def clear_active_skill(self, session=None):
+        """Detach the skill from one tab; returns True when one was attached."""
+        session = session or self._active_session
+        if session is None or not getattr(session, "active_skill_name", ""):
+            return False
+        return self.set_active_skill("", "", session)
+
+    def _input_hint_text(self, session=None):
+        """Return the footer hint, naming the active skill when there is one.
+
+        The hint carries the ``/`` affordance -- it is how the popup is
+        discovered at all -- and doubles as the only always-visible sign that
+        a skill is attached, which is why no chip row or extra button exists.
+        """
+        hint = "Enter to send · Shift+Enter for a new line · / for commands"
+        name = self.active_skill_name(session)
+        if name:
+            hint = f"{hint} · Skill: {name}"
+        return hint
+
+    def _sync_input_hint(self, session=None):
+        """Refresh the footer hint from the active session."""
+        if getattr(self, "input_hint", None) is None:
+            return
+        self.input_hint.setText(self._input_hint_text(session))
 
     def _apply_chat_settings(self, session, overrides):
         """Persist one set of per-tab inference overrides."""
@@ -1675,6 +1921,169 @@ class ChatWidget(PluginMainWidget):
         """Open the delete-exchange browser for the active chat tab."""
         return self._session_ctrl.open_exchange_delete_dialog()
 
+    def _resolve_slash_submission(self, prompt_text, session):
+        """Turn a submitted ``/`` input into state or an action.
+
+        Returns the prompt text that should still be sent to the model, or
+        None when the input was handled here and no turn should start.
+
+        The four outcomes, in the order they matter:
+
+        * ordinary text -- returned unchanged, which is the common case and
+          costs one cheap parse;
+        * a skill -- attached to the tab, and whatever followed the name
+          becomes the message. With nothing after the name, a short stand-in
+          is sent, because a turn needs a user message and "apply the skill"
+          is what invoking it with no arguments means;
+        * a command -- run, and nothing is sent;
+        * an unknown name -- reported in the transcript. Sending it to the
+          model instead would answer a typo with a plausible-looking reply.
+        """
+        resolution = resolve_slash_input(prompt_text, self.available_skills)
+        kind = resolution["kind"]
+
+        if kind == RESOLUTION_SKILL:
+            record = resolution["record"]
+            arguments = resolution["arguments"]
+            self.set_active_skill(record["name"], arguments, session)
+            session.display.append_info(
+                f"Skill '{record['name']}' is active for this tab."
+            )
+            self.chat_input.clear_text()
+            return arguments or f"Apply the {record['name']} skill."
+
+        if kind == RESOLUTION_COMMAND:
+            message = resolution.get("message")
+            if message:
+                # A bad argument is a user error, not a reason to run the
+                # command with a value it does not understand.
+                session.display.append_info(message)
+                return None
+            self._run_slash_command(resolution, session)
+            return None
+
+        if kind == RESOLUTION_UNKNOWN:
+            session.display.append_info(resolution["message"])
+            return None
+
+        return prompt_text
+
+    def _run_slash_command(self, resolution, session):
+        """Run one built-in ``/`` command. Returns True when it was handled.
+
+        The table maps command ids to what the pane already does behind its
+        buttons and menus, so ``/`` is a second route to existing behaviour
+        rather than a second implementation of it.
+        """
+        command_id = resolution["command"]["id"]
+        arguments = resolution.get("arguments", "")
+        self.chat_input.clear_text()
+
+        handlers = {
+            COMMAND_NEW_TAB: self._add_new_tab,
+            COMMAND_SESSIONS: self._open_history_browser,
+            COMMAND_EXPORT: self._export_chat,
+            COMMAND_TAB_SETTINGS: self._open_chat_settings_dialog,
+            COMMAND_REGENERATE: self._regenerate_last_turn,
+            COMMAND_MANAGE_SKILLS: self._open_manage_skills,
+            COMMAND_MODE: lambda: self._run_mode_command(arguments, session),
+            COMMAND_CLEAR_SKILL: lambda: self._run_clear_skill_command(session),
+        }
+
+        handler = handlers.get(command_id)
+        if handler is None:
+            logger.warning("No handler for slash command '%s'", command_id)
+            return False
+
+        logger.info("Running slash command '%s'", command_id)
+        handler()
+        return True
+
+    def _run_mode_command(self, arguments, session):
+        """Apply ``/mode`` -- switch the chat mode, or offer the choice."""
+        if not arguments:
+            # No value given: the tab settings dialog is where the modes are
+            # described, so it answers "which modes are there" better than a
+            # list printed into the transcript.
+            return self._open_chat_settings_dialog()
+
+        self.set_prompt_preset(arguments, session)
+        session.display.append_info(
+            f"Chat mode set to {get_chat_prompt_preset(arguments)['label']}."
+        )
+        return True
+
+    def _run_clear_skill_command(self, session):
+        """Apply ``/skill-off`` -- detach the tab's skill, or say there is none."""
+        name = self.active_skill_name(session)
+        if not self.clear_active_skill(session):
+            session.display.append_info("No skill is attached to this tab.")
+            return False
+        session.display.append_info(f"Skill '{name}' detached from this tab.")
+        return True
+
+    def _open_manage_skills(self):
+        """Open the Skills dialog and apply whatever the user decided.
+
+        The dialog collects decisions and writes nothing itself, so a
+        cancelled review changes nothing and one save covers the whole pass.
+        """
+        dialog = self._create_skill_manager_dialog()
+        if dialog.exec_() != QDialog.Accepted:
+            # Dismissing the review is itself an answer for now: the banner
+            # stays quiet, and the skills are still listed as new next time.
+            self._dismiss_skill_notice()
+            return False
+
+        for decision, records in dialog.decisions().items():
+            if records:
+                self._skill_ctrl.apply_decisions(records, decision)
+
+        self._dismiss_skill_notice()
+        if dialog.installed_skills():
+            # A freshly installed skill is not in the last scan's results.
+            self.refresh_skills("skills-installed")
+        return True
+
+    def _create_skill_manager_dialog(self):
+        """Build the Skills dialog. Separated so a harness can drive it."""
+        return SkillManagerDialog(
+            self._skill_ctrl.grouped,
+            roots=self._skill_ctrl.roots,
+            shadowed=self._skill_ctrl.shadowed_skills,
+            install_dir=self._skill_ctrl.install_dir,
+            tokens=getattr(self, "_ui_tokens", None),
+            parent=self,
+        )
+
+    def _on_new_skills_found(self, grouped):
+        """Offer newly found skills through the notice row, once.
+
+        A scan that finds skills the user has never been asked about is worth
+        surfacing -- otherwise installing a skill in Claude Code and finding
+        nothing here is a mystery -- but it is not worth a modal on a
+        lifecycle path, which is what interrupts the user and, per
+        ``tasks/lessons.md``, hangs live validation runs.
+        """
+        keys = frozenset(
+            record.get("resolved_directory", "") for record in grouped.get("new", ())
+        )
+        if not keys or keys == self._dismissed_skill_keys:
+            # Already dismissed this exact set; re-showing it would be nagging.
+            return False
+
+        self._pending_skill_keys = keys
+        self.skill_notice_label.setText(
+            f"{describe_collection(grouped)}. Review to make them available."
+        )
+        self.skill_notice.setVisible(True)
+        return True
+
+    def _dismiss_skill_notice(self):
+        """Hide the notice and remember which skills it was offering."""
+        self._dismissed_skill_keys = self._pending_skill_keys
+        self.skill_notice.setVisible(False)
+
     def _send_prompt_text(self, text):
         """Append one user prompt to the active session and dispatch it."""
         if self._generating:
@@ -1686,6 +2095,14 @@ class ChatWidget(PluginMainWidget):
 
         prompt_text = (text or "").strip()
         if not prompt_text:
+            return False
+
+        # Resolved before anything reaches the transcript: a command must not
+        # be recorded as a chat message, and a skill invocation becomes tab
+        # state rather than a line the model has to interpret. Returns the
+        # text still to send, or None when the input was fully handled.
+        prompt_text = self._resolve_slash_submission(prompt_text, session)
+        if prompt_text is None:
             return False
 
         if not self._current_model:
@@ -1760,6 +2177,53 @@ class ChatWidget(PluginMainWidget):
             self._build_system_prompt(session),
         )
 
+    def _active_skill_block(self, session):
+        """Return the active skill's prompt block, or "" when there is none.
+
+        The block ends with a blank line so the caller can concatenate it
+        unconditionally, rather than branching on whether a skill is attached.
+
+        A skill that can no longer be resolved -- deleted on disk, or its
+        project closed -- is reported once in the transcript and detached, so
+        the user is never left running what looks like a skilled turn without
+        the instructions.
+        """
+        resolved = self._skill_ctrl.build_active_skill_block(session)
+
+        if resolved["missing"]:
+            session.display.append_info(
+                f"The skill '{resolved['name']}' is no longer available, so "
+                "it has been detached from this tab."
+            )
+            self.set_active_skill("", "", session)
+            return ""
+
+        block = resolved["block"]
+        if not block:
+            return ""
+
+        # The tool for reading the skill's own files is advertised only while
+        # a skill is attached, and only when that skill actually ships files
+        # worth reading. Advertising it in every turn of every session would
+        # be instructions about a directory that does not exist.
+        record = self.active_skill_record(session)
+        extra = [
+            build_skill_tools_instructions(record),
+            # Only when the skill ships a script *and* the user allows running
+            # one. With it switched off the model is not told the tool exists,
+            # rather than being invited to ask for a certain refusal.
+            build_skill_script_instructions(
+                record,
+                scripts_enabled=bool(
+                    self.get_conf("skill_scripts_enabled", default=True)
+                ),
+            ),
+        ]
+        for section in extra:
+            if section:
+                block = f"{block}\n\n{section}"
+        return f"{block}\n\n"
+
     def _build_system_prompt(self, session):
         """Build the system prompt plus the current editor/project context."""
         system_prompt = self.get_conf(
@@ -1773,14 +2237,22 @@ class ChatWidget(PluginMainWidget):
         preset_id = normalize_chat_prompt_preset(
             getattr(session, "prompt_preset_id", None)
         )
+        # Block order is deliberate. The skill comes after the mode preset,
+        # because the skill is the more specific instruction and should win,
+        # and *before* the runtime bridge block, because that one ends in
+        # seven numbered imperative rules -- a small local model meeting the
+        # skill after them tends to read it as more tool protocol.
+        skill_block = self._active_skill_block(session)
         system_prompt = (
             f"{system_prompt}\n\n"
             f"{build_chat_prompt_preset_block(preset_id)}\n\n"
+            f"{skill_block}"
             f"{build_runtime_bridge_instructions(include_project_tools=bool(self.get_conf('project_tools_enabled', default=True)))}"
         )
         logger.debug(
-            "Building chat system prompt with preset %s for session %s",
+            "Building chat system prompt with preset %s and skill %s for session %s",
             preset_id,
+            self.active_skill_name(session) or "<none>",
             getattr(session, "session_id", "<unknown>"),
         )
 

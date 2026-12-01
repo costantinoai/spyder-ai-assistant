@@ -17,6 +17,7 @@ from spyder_ai_assistant.utils.runtime_context import (
 )
 from spyder_ai_assistant.utils.tool_protocol import (
     RUNTIME_TOOL_NAMES,
+    SKILL_TOOL_NAMES,
     is_project_tool,
     TOOL_RUNTIME_GET_CONSOLE_TAIL,
     TOOL_RUNTIME_GET_LATEST_ERROR,
@@ -30,8 +31,13 @@ from spyder_ai_assistant.utils.tool_protocol import (
 RUNTIME_REQUEST_TAG = "spyder-runtime-request"
 MAX_RUNTIME_TOOL_CALLS_PER_TURN = 4
 
-# Every tool the chat model may request through the request block.
-REQUESTABLE_TOOL_NAMES = RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES
+# Every tool the chat model may request through the request block. The
+# skill family is included here -- the parser has to accept the name --
+# while the *instructions* for it are added per turn, and only when a
+# skill is attached, by skill_tools.build_skill_tools_instructions.
+REQUESTABLE_TOOL_NAMES = (
+    RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES
+)
 
 _REQUEST_RE = re.compile(
     rf"^\s*<{RUNTIME_REQUEST_TAG}>\s*(\{{.*\}})\s*</{RUNTIME_REQUEST_TAG}>\s*$",

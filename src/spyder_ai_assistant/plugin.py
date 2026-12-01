@@ -42,6 +42,23 @@ from spyder_ai_assistant.utils.context import (
     build_action_prompt,
 )
 from spyder_ai_assistant.utils.background_tools import BackgroundToolExecutor
+from spyder_ai_assistant.utils.bounded_process import run_bounded_command
+from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_RUN_SCRIPT
+from spyder_ai_assistant.utils.skill_scripts import (
+    SkillScriptError,
+    bounded_script_limits,
+    load_trust_state,
+    record_script_trust,
+    resolve_skill_script,
+    save_trust_state,
+    script_approval_needed,
+    script_environment,
+)
+from spyder_ai_assistant.utils.skill_tools import SkillToolsService
+from spyder_ai_assistant.widgets.skill_script_dialog import (
+    SkillScriptDialog,
+    build_script_refusal,
+)
 from spyder_ai_assistant.utils.context_service import EditorContextService
 from spyder_ai_assistant.utils.spyder_plugins import safe_get_plugin
 from spyder_ai_assistant.utils.project_tools import (
@@ -280,7 +297,26 @@ class AIChatPlugin(SpyderDockablePlugin):
         # Worker pool for tool calls that are pure I/O. Project searches and
         # git commands used to run inside the chat turn's Qt slot and froze
         # the IDE for as long as they took.
+        # Reads the files bundled with whichever skill the active chat tab
+        # has attached, scoped to that skill's own directory.
+        self._skill_tools = SkillToolsService(
+            active_skill_resolver=self._resolve_active_skill_record,
+            enabled_resolver=lambda: bool(self.get_conf("skills_enabled", True)),
+        )
+        # True while a script confirmation is on screen; a second request
+        # is refused rather than stacking a dialog on the first.
+        self._skill_script_dialog_open = False
         self._background_tools = BackgroundToolExecutor(self)
+        # Skills: the widget owns the controller, but only the plugin can
+        # reach Spyder's project plugin and the worker pool, so both are
+        # injected the way the context provider above is. The scan itself
+        # goes to that pool rather than running here: it reads other tools'
+        # skill directories and possibly a project on a synced path, and
+        # neither belongs on Spyder's startup path.
+        widget.set_skill_services(
+            project_path_resolver=self._get_active_project_path,
+            executor=self._background_tools,
+        )
         self._mcp_server = None
         self._mcp_bridge = SpyderMCPBridge(
             self,
@@ -479,6 +515,9 @@ class AIChatPlugin(SpyderDockablePlugin):
             project_executor=partial(
                 self._submit_project_tool_request, on_result=on_result
             ),
+            skill_executor=partial(
+                self._submit_skill_tool_request, on_result=on_result
+            ),
         )
 
     def _run_runtime_tool_request(self, request, on_result):
@@ -512,6 +551,239 @@ class AIChatPlugin(SpyderDockablePlugin):
             partial(self._project_tools.run_prepared, prepared),
             partial(self._deliver_project_tool_result, prepared, on_result),
         )
+
+    def _submit_skill_tool_request(self, request, on_result):
+        """Run one read of the attached skill's files on a worker thread.
+
+        Same shape as the project path above and for the same reason: only
+        resolving *which* skill is attached reads GUI state, and the file
+        access that follows is plain I/O that must not block the IDE.
+
+        Running a script is the exception: it needs the user's consent first,
+        so it is routed to the confirmation path instead.
+        """
+        if str((request or {}).get("tool", "")) == TOOL_SKILL_RUN_SCRIPT:
+            return self._request_skill_script_run(request, on_result)
+
+        prepared = self._skill_tools.prepare_request(request)
+        if prepared.result is not None:
+            # No skill attached, skills switched off, or an unknown tool.
+            on_result(prepared.result)
+            return
+        logger.info(
+            "Running skill tool %s for skill '%s' on a worker thread",
+            prepared.tool,
+            prepared.skill_name,
+        )
+        self._background_tools.submit(
+            partial(self._skill_tools.run_prepared, prepared),
+            partial(self._deliver_skill_tool_result, prepared, on_result),
+        )
+
+    def _deliver_skill_tool_result(self, prepared, on_result, output, error):
+        """Hand one worker's skill-tool outcome back to the chat turn."""
+        if error is not None:
+            logger.error(
+                "Skill tool %s failed on its worker thread: %s",
+                prepared.tool,
+                error,
+            )
+            on_result(
+                self._skill_tools.error_result(
+                    prepared.tool,
+                    f"{prepared.tool} failed: {error}",
+                    root=prepared.root,
+                )
+            )
+            return
+        on_result(output)
+
+    def _request_skill_script_run(self, request, on_result):
+        """Ask the user about one script, then run it if they agree.
+
+        Two invariants live here, and both are the reason this method exists
+        rather than the runner being called from the tool service:
+
+        1. ``run_bounded_command`` is only ever reached from inside the
+           accepted branch below. Nothing else in the plugin runs a skill
+           script, so consent cannot be bypassed by a future refactor that
+           forgets about it.
+        2. The dialog opens from a zero-delay timer rather than inline. This
+           call arrives while a chat turn is mid-flight -- possibly with a
+           response still draining -- and a modal on that path blocks the
+           event loop; ``tasks/lessons.md`` records exactly that hanging a
+           live validation run.
+        """
+        if not bool(self.get_conf("skill_scripts_enabled", True)):
+            on_result(
+                self._skill_tools.error_result(
+                    TOOL_SKILL_RUN_SCRIPT,
+                    "Running skill scripts is switched off in Assistant "
+                    "Settings (Advanced tab).",
+                )
+            )
+            return False
+
+        if self._skill_script_dialog_open:
+            # One at a time: a second dialog stacked on the first would leave
+            # the user guessing which request they are answering.
+            on_result(
+                self._skill_tools.error_result(
+                    TOOL_SKILL_RUN_SCRIPT,
+                    "Another skill script is already awaiting confirmation.",
+                )
+            )
+            return False
+
+        args = (request or {}).get("args") or {}
+        try:
+            resolved = resolve_skill_script(
+                self._resolve_active_skill_record(),
+                args.get("path"),
+                args.get("arguments"),
+            )
+        except SkillScriptError as error:
+            on_result(
+                self._skill_tools.error_result(TOOL_SKILL_RUN_SCRIPT, str(error))
+            )
+            return False
+
+        trust = load_trust_state()
+        if not script_approval_needed(trust, resolved):
+            # Approved earlier, and the script has not changed since.
+            logger.info(
+                "Skill script %s already approved; running it",
+                resolved["relative"],
+            )
+            self._run_skill_script(resolved, on_result)
+            return True
+
+        self._skill_script_dialog_open = True
+        QTimer.singleShot(
+            0, partial(self._confirm_skill_script, resolved, trust, on_result)
+        )
+        return True
+
+    def _confirm_skill_script(self, resolved, trust, on_result):
+        """Open the confirmation dialog and act on the answer."""
+        try:
+            dialog = self._create_skill_script_dialog(resolved)
+            dialog.exec_()
+            if not dialog.approved():
+                logger.info("Skill script %s declined", resolved["relative"])
+                on_result(
+                    {
+                        "ok": True,
+                        "tool": TOOL_SKILL_RUN_SCRIPT,
+                        "source": "skill",
+                        "root": resolved["root"],
+                        "payload": {"declined": True},
+                        "query_note": "declined by the user",
+                        "error": "",
+                        "observation": build_script_refusal(resolved),
+                    }
+                )
+                return
+
+            if dialog.should_remember():
+                save_trust_state(
+                    record_script_trust(
+                        trust,
+                        resolved["absolute"],
+                        resolved["digest"],
+                        resolved["skill"],
+                    )
+                )
+        finally:
+            self._skill_script_dialog_open = False
+
+        self._run_skill_script(resolved, on_result)
+
+    def _create_skill_script_dialog(self, resolved):
+        """Build the confirmation dialog. Separated so a harness can drive it."""
+        widget = self.get_widget()
+        return SkillScriptDialog(
+            resolved,
+            limits=bounded_script_limits(self._skill_script_settings()),
+            tokens=getattr(widget, "_ui_tokens", None),
+            parent=widget,
+        )
+
+    def _skill_script_settings(self):
+        """Return the limits a script run is held to."""
+        return {
+            "skill_script_timeout_s": self.get_conf("skill_script_timeout_s", 30),
+            "skill_script_max_bytes": self.get_conf("skill_script_max_bytes", 65_536),
+        }
+
+    def _run_skill_script(self, resolved, on_result):
+        """Run one approved script on the worker pool, under its limits."""
+        timeout, max_bytes = bounded_script_limits(self._skill_script_settings())
+        env = script_environment(resolved)
+        logger.info(
+            "Running skill script %s (%ss, %s bytes)",
+            resolved["relative"],
+            timeout,
+            max_bytes,
+        )
+
+        def run():
+            # Bounded in output, wall clock and process group by the same
+            # helper the git calls use; never shell=True.
+            code, output, truncated = run_bounded_command(
+                resolved["argv"],
+                max_bytes=max_bytes,
+                timeout=timeout,
+                env=env,
+                cwd=resolved["root"],
+            )
+            return {
+                "ok": code == 0,
+                "tool": TOOL_SKILL_RUN_SCRIPT,
+                "source": "skill",
+                "root": resolved["root"],
+                "payload": {
+                    "path": resolved["relative"],
+                    "exit_code": code,
+                    "output": output.decode("utf-8", errors="replace"),
+                    "truncated": truncated,
+                },
+                "query_note": "output truncated" if truncated else "",
+                "error": "" if code == 0 else f"the script exited with code {code}",
+            }
+
+        self._background_tools.submit(
+            run, partial(self._deliver_skill_script_result, resolved, on_result)
+        )
+
+    def _deliver_skill_script_result(self, resolved, on_result, output, error):
+        """Hand one script run's outcome back to the chat turn."""
+        if error is not None:
+            logger.error(
+                "Skill script %s failed on its worker thread: %s",
+                resolved["relative"],
+                error,
+            )
+            on_result(
+                self._skill_tools.error_result(
+                    TOOL_SKILL_RUN_SCRIPT,
+                    f"{resolved['relative']} failed: {error}",
+                    root=resolved["root"],
+                )
+            )
+            return
+        on_result(output)
+
+    def _resolve_active_skill_record(self):
+        """Return the skill attached to the active chat tab, or None.
+
+        Asked per request rather than cached: the user can detach a skill or
+        switch tabs between one turn and the next.
+        """
+        widget = self.get_widget()
+        if widget is None:
+            return None
+        return widget.active_skill_record()
 
     def _deliver_project_tool_result(self, prepared, on_result, output, error):
         """Hand one worker's project-tool outcome back to the chat turn."""
@@ -1153,11 +1425,23 @@ class AIChatPlugin(SpyderDockablePlugin):
         """Switch persisted chat state when a project is opened."""
         self._context_service.invalidate_project()
         self._switch_chat_session_scope(project_path, restore=True)
+        # A project can carry its own skills in .claude/skills (or Codex's or
+        # OpenCode's equivalent), so opening one changes what is available.
+        self._refresh_widget_skills("project-opened")
 
     def _on_project_closed(self, _project_path):
         """Return persisted chat state to the global scope when closing."""
         self._context_service.invalidate_project()
         self._switch_chat_session_scope(None, restore=True)
+        # The project's own skills go away with it; a tab still holding one
+        # is told on its next turn rather than silently losing it.
+        self._refresh_widget_skills("project-closed")
+
+    def _refresh_widget_skills(self, reason):
+        """Ask the chat pane to re-scan the skill directories."""
+        widget = self.get_widget()
+        if widget is not None:
+            widget.refresh_skills(reason)
 
     def _resolve_chat_session_storage_path(self, project_path=None):
         """Resolve the persistence file for the given project scope."""
