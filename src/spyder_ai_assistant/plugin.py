@@ -78,11 +78,7 @@ from spyder_ai_assistant.utils.assistant_settings import (
     GHOST_TEXT_OPTION_KEYS,
     AssistantSettings,
 )
-from spyder_ai_assistant.utils.code_apply import (
-    APPLY_MODE_INSERT,
-    APPLY_MODE_REPLACE,
-    apply_reviewed_change,
-)
+from spyder_ai_assistant.utils.code_apply import apply_reviewed_change
 from spyder_ai_assistant.utils.logging import configure_package_logging
 from spyder_ai_assistant.utils.ui_tokens import ghost_palette
 from spyder_ai_assistant.utils.runtime_context import RuntimeContextService
@@ -1600,10 +1596,8 @@ class AIChatPlugin(SpyderDockablePlugin):
             cursor_position=cursor.position(),
             selection_start=cursor.selectionStart(),
             selection_end=cursor.selectionEnd(),
-            default_mode=(
-                APPLY_MODE_REPLACE if cursor.hasSelection() else APPLY_MODE_INSERT
-            ),
-            # The review is opened from here rather than from the pane, so
+            # The dialog reads the opening mode from the selection and the
+            # document itself. The review is opened from here rather than from the pane, so
             # the tokens come from the widget instead of being rebuilt.
             tokens=getattr(widget, "_ui_tokens", None),
             parent=widget,

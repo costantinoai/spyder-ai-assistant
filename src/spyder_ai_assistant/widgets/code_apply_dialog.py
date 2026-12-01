@@ -112,7 +112,7 @@ class CodeApplyDialog(QDialog):
         cursor_position,
         selection_start,
         selection_end,
-        default_mode=APPLY_MODE_INSERT,
+        default_mode=None,
         tokens=None,
         parent=None,
     ):
@@ -134,18 +134,26 @@ class CodeApplyDialog(QDialog):
         # A whole rewritten def/class that already exists in the file is the
         # most common shape of a chat answer; offer to replace it in place.
         self._definition = find_definition_span(self._document_text, self._code)
+        # The mode the dialog opens on is read from the editor: a selection
+        # is the clearest statement of where the code should go, then a
+        # definition of the same name, then the cursor.
         if self._has_selection:
             self._default_mode = APPLY_MODE_REPLACE
         elif self._definition:
             self._default_mode = APPLY_MODE_REPLACE_DEFINITION
         else:
             self._default_mode = APPLY_MODE_INSERT
-        if default_mode in {APPLY_MODE_INSERT, APPLY_MODE_REPLACE}:
+        # A caller may ask for a mode, and gets it when that mode is on
+        # offer. It used to be applied unconditionally with "insert" as the
+        # parameter's default, which overrode the choice above every time:
+        # a rewritten function always opened on "Insert at cursor".
+        available = {APPLY_MODE_INSERT}
+        if self._has_selection:
+            available.add(APPLY_MODE_REPLACE)
+        if self._definition:
+            available.add(APPLY_MODE_REPLACE_DEFINITION)
+        if default_mode in available:
             self._default_mode = default_mode
-        if self._default_mode == APPLY_MODE_REPLACE and not self._has_selection:
-            self._default_mode = (
-                APPLY_MODE_REPLACE_DEFINITION if self._definition else APPLY_MODE_INSERT
-            )
 
         layout = QVBoxLayout(self)
 

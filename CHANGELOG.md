@@ -53,6 +53,10 @@
 
 ### Changed
 
+- `Apply...` opens on replacing the function or class of the same name when
+  the reply rewrites one that is in your file and nothing is selected. It
+  used to open on "Insert at cursor" every time; that is still one choice
+  away in the Mode list.
 - Chat messages now use rounded widget bubbles with gradients and shadows.
   The default chat font is 12 points; saved font preferences are preserved.
 - Appearance changes update existing messages, reasoning, notices and empty-tab
