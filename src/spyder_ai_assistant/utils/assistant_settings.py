@@ -97,7 +97,10 @@ DEFAULT_CHAT_FONT_FAMILY = "sans-serif"
 DEFAULT_CHAT_FONT_SIZE = 12
 DEFAULT_CHAT_LINE_HEIGHT = 1.5
 DEFAULT_CODE_FONT_FAMILY = "Courier New"
-DEFAULT_CODE_FONT_SIZE = 9
+# Points. One below the chat font: monospace glyphs are wider and read larger
+# than the prose around them, but at the old 9pt against 12pt prose, inline
+# code and code blocks looked like footnotes.
+DEFAULT_CODE_FONT_SIZE = 11
 DEFAULT_PYGMENTS_STYLE_DARK = "monokai"
 DEFAULT_PYGMENTS_STYLE_LIGHT = "default"
 DEFAULT_BUBBLE_PADDING = 12
