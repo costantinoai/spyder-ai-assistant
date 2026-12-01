@@ -16,6 +16,7 @@ from spyder_ai_assistant.utils.runtime_context import (
     format_runtime_variable,
 )
 from spyder_ai_assistant.utils.tool_protocol import (
+    PROJECT_EDIT_TOOL_NAMES,
     RUNTIME_TOOL_NAMES,
     SKILL_TOOL_NAMES,
     is_project_tool,
@@ -35,8 +36,12 @@ MAX_RUNTIME_TOOL_CALLS_PER_TURN = 4
 # skill family is included here -- the parser has to accept the name --
 # while the *instructions* for it are added per turn, and only when a
 # skill is attached, by skill_tools.build_skill_tools_instructions.
+# The edit tool is here for the same reason as the skill family: the parser
+# has to accept the name. Whether the model is told about it, and whether a
+# request for it is honoured, both follow the setting.
 REQUESTABLE_TOOL_NAMES = (
     RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES
+    + PROJECT_EDIT_TOOL_NAMES
 )
 
 _REQUEST_RE = re.compile(
@@ -73,8 +78,48 @@ def build_project_tools_instructions():
     )
 
 
-def build_runtime_bridge_instructions(include_project_tools=True):
-    """Return the internal system-prompt instructions for runtime access."""
+def build_project_edit_instructions():
+    """Return the system-prompt section about proposing file edits.
+
+    Written for a small local model: one tool, one example, and the three
+    things that make a proposal fail spelled out, because each failure
+    costs a whole round trip.
+    """
+    example = (
+        f"<{RUNTIME_REQUEST_TAG}>\n"
+        '{"tool":"project.propose_edit","args":{"path":"src/app.py",'
+        '"old_text":"    return total\\n","new_text":"    return round(total, 2)\\n"}}\n'
+        f"</{RUNTIME_REQUEST_TAG}>"
+    )
+    return (
+        "You can propose a change to a file in the project with "
+        "`project.propose_edit`, through the same request block:\n"
+        f"{example}\n"
+        "- `path`: the file, relative to the project root.\n"
+        "- `old_text`: the exact text to replace, copied from the file with "
+        "its indentation. It must occur exactly once in the file; quote "
+        "enough surrounding lines to make it unique, and no more.\n"
+        "- `new_text`: what replaces it.\n"
+        "- To create a new file, send an empty `old_text` and the whole "
+        "file as `new_text`.\n"
+        "- The request is JSON: write newlines inside the strings as \\n "
+        "and double quotes as \\\".\n"
+        "The user is shown the change and decides. Nothing is written "
+        "unless they approve it, and they may approve only part of it; you "
+        "are told the outcome. Propose one edit per request, read a file "
+        "before editing it, and use this only when the user asks for a "
+        "change to their files. If they reject an edit, do not send it again."
+    )
+
+
+def build_runtime_bridge_instructions(include_project_tools=True,
+                                      include_project_edits=False):
+    """Return the internal system-prompt instructions for runtime access.
+
+    ``include_project_edits`` adds the section about proposing file edits.
+    It is off unless the caller asks: a model that is never told the tool
+    exists does not ask for it, which is what "switched off" should mean.
+    """
     tool_names = "\n".join(f"- {tool_name}" for tool_name in RUNTIME_TOOL_NAMES)
     example = (
         f"<{RUNTIME_REQUEST_TAG}>\n"
@@ -114,6 +159,7 @@ def build_runtime_bridge_instructions(include_project_tools=True):
         "7. Do not answer questions about current runtime state from memory, "
         "guesswork, or file context alone."
         + ("\n\n" + build_project_tools_instructions() if include_project_tools else "")
+        + ("\n\n" + build_project_edit_instructions() if include_project_edits else "")
     )
 
 

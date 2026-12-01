@@ -31,6 +31,15 @@ PROJECT_TOOL_NAMES = (
     TOOL_GIT_LOG,
 )
 
+# Proposing an edit to a project file. Deliberately outside
+# PROJECT_TOOL_NAMES: that tuple is the read-only set, registered as such by
+# the MCP server and described as such to the model. An edit is requestable
+# by the chat model, and the gate is the person's review: nothing is written
+# until they accept, an invariant that lives in the plugin.
+TOOL_PROJECT_PROPOSE_EDIT = "project.propose_edit"
+
+PROJECT_EDIT_TOOL_NAMES = (TOOL_PROJECT_PROPOSE_EDIT,)
+
 # Namespaces that route a request to the project tools rather than to the
 # runtime bridge.
 PROJECT_TOOL_PREFIXES = ("project.", "git.")
@@ -141,6 +150,15 @@ def is_project_tool(tool):
     formatter, the MCP bridge).
     """
     return tool_family(tool) == FAMILY_PROJECT
+
+
+def is_project_edit_tool(tool):
+    """Return whether ``tool`` proposes a change to a project file.
+
+    It shares the project family's prefix and executor entry, and is told
+    apart there because it needs the person's consent before anything runs.
+    """
+    return str(tool or "") in PROJECT_EDIT_TOOL_NAMES
 
 
 def is_skill_tool(tool):
