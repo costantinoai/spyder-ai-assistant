@@ -234,6 +234,74 @@ def build_code_apply_diff(before_text, after_text, context_lines=3):
     return "".join(rendered).rstrip("\n")
 
 
+# --- Hunks: reviewing a change piece by piece --------------------------------
+def split_into_hunks(before_text, after_text):
+    """Take a change apart into the separate edits a person can judge.
+
+    Each run of lines that differs between the two texts is one hunk, in
+    document order. Unchanged lines between two edits keep them apart, so
+    two fixes in one function are two decisions, not one.
+
+    A hunk is a dict:
+        index: its position in the list, the name a decision refers to.
+        before_start: 1-based line in the original where it begins. An
+            insertion covers no original line and sits before this line.
+        before_count: how many original lines it replaces (0 = insertion).
+        after_start, after_count: the same for the proposed text.
+        before_lines, after_lines: the lines themselves, each with its own
+            line ending, so Windows endings and a missing final newline are
+            carried through untouched.
+    """
+    before_lines = (before_text or "").splitlines(keepends=True)
+    after_lines = (after_text or "").splitlines(keepends=True)
+    # autojunk off: its heuristic drops "popular" lines in long files, which
+    # would merge unrelated edits into one large hunk.
+    matcher = difflib.SequenceMatcher(None, before_lines, after_lines, autojunk=False)
+    hunks = []
+    for tag, before_from, before_to, after_from, after_to in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        hunks.append({
+            "index": len(hunks),
+            "before_start": before_from + 1,
+            "before_count": before_to - before_from,
+            "after_start": after_from + 1,
+            "after_count": after_to - after_from,
+            "before_lines": before_lines[before_from:before_to],
+            "after_lines": after_lines[after_from:after_to],
+        })
+    return hunks
+
+
+def apply_hunks(before_text, hunks, accepted):
+    """Return the original text with only the accepted hunks applied.
+
+    ``accepted`` holds hunk indexes. Every hunk is checked against the text
+    before anything is built: a hunk whose original lines are not where it
+    says they are was made for a different text, and applying it would
+    write the change to the wrong place. That raises ``ValueError``; a
+    caller shows it as "the document changed since the preview".
+    """
+    lines = (before_text or "").splitlines(keepends=True)
+    accepted = set(accepted)
+    result = []
+    position = 0
+    for hunk in sorted(hunks, key=lambda item: item["before_start"]):
+        start = hunk["before_start"] - 1
+        end = start + hunk["before_count"]
+        if start < position or end > len(lines) or lines[start:end] != hunk["before_lines"]:
+            raise ValueError(
+                "Hunk %d does not match the text it is applied to." % hunk["index"]
+            )
+        # The untouched lines up to this hunk, then one side of the hunk.
+        result.extend(lines[position:start])
+        chosen = "after_lines" if hunk["index"] in accepted else "before_lines"
+        result.extend(hunk[chosen])
+        position = end
+    result.extend(lines[position:])
+    return "".join(result)
+
+
 def preview_text(text, limit=MAX_APPLY_PREVIEW_CHARS):
     """Return a bounded one-line preview of some code or selection text."""
     normalized = " ".join(str(text or "").split())
