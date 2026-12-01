@@ -34,6 +34,7 @@ from qtpy.QtWidgets import (
 )
 
 from spyder_ai_assistant.utils.ui_stylesheet import apply_dialog_theme
+from spyder_ai_assistant.utils.ui_tokens import MONO_FONT_CANDIDATES, resolve_font
 
 
 logger = logging.getLogger(__name__)
@@ -108,6 +109,15 @@ class SkillScriptDialog(QDialog):
         view.setReadOnly(True)
         view.setPlainText(resolved.get("text", ""))
         view.setLineWrapMode(QPlainTextEdit.NoWrap)
+        # This is the code the person is asked to approve, so it is shown as
+        # code: in a proportional font indentation and alignment are lost and
+        # look-alike characters are harder to tell apart. A widget-level
+        # sheet is used because the dialog's own sheet gives every text box
+        # the interface font, and a plain setFont would lose to it.
+        # Resolved against the installed families, like the rest of the
+        # interface: the system's "fixed font" is not reliably fixed-pitch.
+        family = resolve_font(MONO_FONT_CANDIDATES, fallback="monospace")
+        view.setStyleSheet(f"QPlainTextEdit {{ font-family: '{family}'; }}")
         return view
 
     def _build_buttons(self):
