@@ -59,6 +59,9 @@
   away in the Mode list.
 - Chat messages now use rounded widget bubbles with gradients and shadows.
   The default chat font is 12 points; saved font preferences are preserved.
+- A reply that contains a code block uses the whole width of the pane, so
+  code wraps less in a narrow dock. Replies without code and your own
+  messages keep the bubble width.
 - Appearance changes update existing messages, reasoning, notices and empty-tab
   guidance. Font family, font size, line height, padding, radius and spacing
   apply to the bubble transcript, including direct appearance updates.
