@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import threading
@@ -16,6 +15,7 @@ from spyder.api.plugins import Plugins
 from spyder_ai_assistant.utils.code_apply import (
     apply_code_plan,
     build_code_apply_plan,
+    document_sha256,
 )
 from spyder_ai_assistant.utils.spyder_plugins import safe_get_plugin
 
@@ -547,8 +547,12 @@ class SpyderMCPBridge(QObject):
 
     @staticmethod
     def _hash_text(text):
-        """Return one stable hash for compare-and-apply editor writes."""
-        return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()
+        """Return one stable hash for compare-and-apply editor writes.
+
+        The same fingerprint the chat review uses, so both mean the same
+        thing by "the document that was previewed".
+        """
+        return document_sha256(text)
 
 
 def _optional_position(value, fallback):
