@@ -1537,8 +1537,22 @@ class ChatWidget(PluginMainWidget):
         }
 
     def _on_skills_changed(self):
-        """React to the set of invocable skills changing."""
+        """React to a finished skill scan or a changed collection."""
         self._sync_input_hint()
+        self._retire_stale_skill_notice()
+
+    def _retire_stale_skill_notice(self):
+        """Take the notice down once the skills it offered are no longer new.
+
+        The notice goes up when a scan finds new skills, and nothing took it
+        down when a later scan found none: removing a skill folder, or
+        switching skills off, left a row offering skills that were no longer
+        there. This is not a dismissal. Nothing is remembered, so the same
+        skills are offered again if they come back.
+        """
+        if not self._skill_ctrl.grouped.get("new"):
+            self._pending_skill_keys = frozenset()
+            self.skill_notice.setVisible(False)
 
     def active_skill_name(self, session=None):
         """Return the name of the skill attached to one tab, or ""."""
