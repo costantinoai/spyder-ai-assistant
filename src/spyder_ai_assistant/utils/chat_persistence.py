@@ -337,14 +337,9 @@ def load_chat_session_state(storage_path):
         sessions,
         payload.get("history", sessions),
     )
-    # The active tab index must be a non-negative integer.
-    active_index = payload.get("active_index", 0)
-    if not isinstance(active_index, int):
-        active_index = 0
-
     return {
         "version": CHAT_SESSION_STATE_VERSION,
-        "active_index": max(0, active_index),
+        "active_index": _normalize_active_index(payload.get("active_index", 0)),
         "sessions": sessions,
         "history": history,
     }
@@ -379,7 +374,7 @@ def save_chat_session_state(storage_path, state):
     # Merge the open tabs into the history before saving.
     normalized_state = {
         "version": CHAT_SESSION_STATE_VERSION,
-        "active_index": max(0, int(state.get("active_index", 0))),
+        "active_index": _normalize_active_index(state.get("active_index", 0)),
         "sessions": sessions,
         "history": merge_chat_session_history(sessions, history_source),
     }
@@ -399,6 +394,28 @@ def save_chat_session_state(storage_path, state):
         return False
 
     return True
+
+
+def _normalize_active_index(value):
+    """Return the active tab index as a non-negative integer.
+
+    Loading and saving share this rule, so a malformed value read from disk
+    or passed by a caller becomes the first tab instead of an error.
+
+    Parameters
+    ----------
+    value : object
+        The stored or requested active tab index.
+
+    Returns
+    -------
+    int
+        ``value`` when it is an integer, at least 0; otherwise 0.
+    """
+    # Anything that is not an integer falls back to the first tab.
+    if not isinstance(value, int):
+        return 0
+    return max(0, value)
 
 
 def _normalize_sessions(sessions):

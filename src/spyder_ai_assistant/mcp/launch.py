@@ -173,7 +173,9 @@ def _write_launcher_script(path, *, args, env_updates, working_dir):
     """Write the small Python shim executed inside the external terminal.
 
     The shim sets the environment and working folder, runs the client, and
-    keeps the terminal open with a message when the client is missing.
+    keeps the terminal open with a message when the client is missing. When
+    the client exits it removes its own launch folder (the shim and the
+    client config), so no per-launch temporary folder is left behind.
 
     Parameters
     ----------
@@ -190,12 +192,14 @@ def _write_launcher_script(path, *, args, env_updates, working_dir):
     # for lists, dicts and strings, so no quoting can break the script.
     script = f"""#!/usr/bin/env python3
 import os
+import shutil
 import subprocess
 import sys
 
 ARGS = {json.dumps(list(args))}
 ENV_UPDATES = {json.dumps(dict(env_updates or {}))}
 WORKDIR = {json.dumps(str(working_dir))}
+LAUNCH_DIR = {json.dumps(str(Path(path).resolve().parent))}
 
 
 def main():
@@ -212,6 +216,8 @@ def main():
         except EOFError:
             pass
         return 1
+    finally:
+        shutil.rmtree(LAUNCH_DIR, ignore_errors=True)
 
 
 if __name__ == "__main__":

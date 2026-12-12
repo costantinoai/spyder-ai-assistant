@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import tempfile
 import zipfile
 
 from spyder_ai_assistant.utils.skill_library import (
@@ -333,10 +334,10 @@ def install_skill_from_archive(archive_path, install_dir, overwrite=False):
         raise SkillInstallError(f"{archive_path} is not a zip archive.")
 
     _ensure_install_dir(install_dir)
-    # A hidden staging folder in the skills folder, cleared of any leftover.
-    staging = os.path.join(install_dir, ".install-staging")
-    if os.path.exists(staging):
-        shutil.rmtree(staging)
+    # A hidden staging folder of this install's own, inside the skills
+    # folder: a unique name, so two installs at once never share or clear
+    # each other's staging (skill listings skip hidden folders).
+    staging = tempfile.mkdtemp(prefix=".install-staging-", dir=install_dir)
 
     # Check every member, find the skill root, extract, then install the
     # staged skill through the same route as a folder install.
@@ -344,7 +345,6 @@ def install_skill_from_archive(archive_path, install_dir, overwrite=False):
         with zipfile.ZipFile(archive_path) as archive:
             members = _safe_archive_members(archive, staging)
             skill_root = _find_archive_skill_root(archive)
-            os.makedirs(staging, exist_ok=True)
             archive.extractall(staging, members=members)
 
         staged_skill = os.path.join(staging, skill_root) if skill_root else staging

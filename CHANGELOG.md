@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Settings changed together in one dialog save are applied in the order
+  they changed, instead of an arbitrary order.
+- When the model asks to inspect variables, it is now told when a live
+  value was left out because the shared transfer limit was reached, not
+  only when time ran out. An inspect request without a variable name keeps
+  the console note.
+- Launching Claude Code, Codex or OpenCode with the Spyder MCP server no
+  longer leaves a temporary folder behind after the client exits.
+- Two skill installs from zip archives at the same time no longer share,
+  and clear, one staging folder.
+- Saving the chat session no longer fails on a malformed active tab index.
+
 ## 0.9.0 - 2026-12-12
 
 ### Added

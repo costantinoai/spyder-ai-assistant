@@ -315,9 +315,10 @@ class AIChatPlugin(SpyderDockablePlugin):
         and restoring the chat session) to the first idle turn of the event
         loop so Spyder's startup is not held up.
         """
-        # Configuration changes are applied in one debounced batch.
+        # Configuration changes are applied in one debounced batch; a dict
+        # (keys only) keeps each reaction once, in the order it was queued.
         self._closing = False
-        self._conf_reactions = set()
+        self._conf_reactions = {}
         self._pending_appearance = {}
         self._conf_reaction_timer = QTimer(self)
         self._conf_reaction_timer.setSingleShot(True)
@@ -2527,7 +2528,7 @@ class AIChatPlugin(SpyderDockablePlugin):
             "file": filename,
             "_ai_request_origin": (
                 "manual"
-                if manager is None or getattr(manager, "_request_is_manual", True)
+                if manager is None or manager._request_is_manual
                 else "automatic"
             ),
             "line": cursor.blockNumber(),
@@ -2816,23 +2817,23 @@ class AIChatPlugin(SpyderDockablePlugin):
             self, "_conf_reaction_timer"
         ):
             return
-        self._conf_reactions.add(callback)
+        self._conf_reactions[callback] = None
         self._conf_reaction_timer.start(0)
 
     def _flush_conf_reactions(self):
-        """Run each queued configuration reaction once.
+        """Run each queued configuration reaction once, in queue order.
 
         Called by the debounce timer after a burst of option changes, so a
         dialog that saves many options triggers each reaction a single time.
         """
         # Take the queue first, so a reaction that changes options queues
-        # into a fresh set rather than this one.
+        # into a fresh one rather than this one.
         callbacks = self._conf_reactions
-        self._conf_reactions = set()
+        self._conf_reactions = {}
         # Refreshing the chat provider settings already syncs the completion
         # provider, so that reaction would only repeat the same work.
         if self._refresh_chat_provider_settings in callbacks:
-            callbacks.discard(self._sync_completion_provider_settings)
+            callbacks.pop(self._sync_completion_provider_settings, None)
         for callback in callbacks:
             callback()
 

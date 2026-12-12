@@ -426,6 +426,10 @@ class GhostTextManager:
         # paths (idle and post-accept) stop scheduling, while
         # request_completion keeps working for the shortcut.
         self._manual_only = bool(manual_only)
+        # Whether the latest request came from the shortcut (True) or from
+        # an automatic path; the plugin tags its completion request with it.
+        # No request yet counts as manual.
+        self._request_is_manual = True
         # Ownership rule between ghost text and Spyder's automatic popup
         # (``NATIVE_POPUP_POLICIES``); ``ai_available`` tells whether the AI
         # side can actually deliver (completions on, model loaded), so the

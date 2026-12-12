@@ -1538,6 +1538,7 @@ class RuntimeContextService(QObject):
                 tool,
                 runtime_context,
                 source="unavailable",
+                query_note=query_note,
                 error="No variable name was provided.",
             )
             result["ok"] = False
@@ -1863,7 +1864,8 @@ class RuntimeContextService(QObject):
         -------
         tuple of (list of dict, str)
             The summaries, with eligible ones re-summarized from their live
-            values, and a note naming how many were skipped for time.
+            values, and a note naming how many were skipped for time or for
+            the byte budget.
         """
         # Work on a copy, with one time deadline and one byte budget shared
         # by every variable.
@@ -1871,11 +1873,17 @@ class RuntimeContextService(QObject):
         deadline = time.monotonic() + MAX_RUNTIME_LIVE_VALUE_BUDGET
         remaining_bytes = MAX_RUNTIME_LIVE_VALUE_BYTES
         skipped = 0
+        over_bytes = 0
         for index, variable in enumerate(variables):
-            # Only small numeric arrays that still fit the byte budget are
-            # fetched; the rest keep their namespace summary.
+            # Only small numeric arrays are fetched; the rest keep their
+            # namespace summary.
             size = self._live_value_bytes(variable)
-            if size is None or size > remaining_bytes:
+            if size is None:
+                continue
+            # An eligible array that no longer fits the shared byte budget
+            # is skipped and counted for the note.
+            if size > remaining_bytes:
+                over_bytes += 1
                 continue
             # Less than one whole second left: skip (the kernel timer takes
             # whole seconds) and count it for the note.
@@ -1898,14 +1906,19 @@ class RuntimeContextService(QObject):
                 continue
             remaining_bytes -= size
             enriched[index] = self._with_live_value(kernel_client, variable)
-        # Tell the model when some values were left out for time.
-        note = ""
+        # Tell the model when some values were left out, and why.
+        reasons = []
         if skipped:
-            note = (
+            reasons.append(
                 f"live values omitted for {skipped} variable(s) to stay within "
                 f"the {MAX_RUNTIME_LIVE_VALUE_BUDGET:g}s inspection budget"
             )
-        return enriched, note
+        if over_bytes:
+            reasons.append(
+                f"live values omitted for {over_bytes} variable(s) to stay "
+                f"within the {MAX_RUNTIME_LIVE_VALUE_BYTES}-byte transfer budget"
+            )
+        return enriched, "; ".join(reasons)
 
     @staticmethod
     def _live_value_bytes(variable):
@@ -1961,22 +1974,6 @@ class RuntimeContextService(QObject):
         # An unparsable shape or unknown dtype cannot be proved small.
         except (TypeError, ValueError, SyntaxError, OverflowError):
             return None
-
-    @staticmethod
-    def _wants_live_value(variable):
-        """Return whether a variable is small enough to fetch live.
-
-        Parameters
-        ----------
-        variable : dict
-            One variable summary.
-
-        Returns
-        -------
-        bool
-            True when ``_live_value_bytes`` proves its size.
-        """
-        return RuntimeContextService._live_value_bytes(variable) is not None
 
     @staticmethod
     def _with_live_value(kernel_client, variable):
