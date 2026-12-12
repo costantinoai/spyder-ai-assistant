@@ -91,10 +91,16 @@ DEFAULT_PROMPT_ASK = (
     "Regarding this code from {filename}:\n\n```\n{code}\n```\n\n"
 )
 DEFAULT_CHAT_FONT_FAMILY = "sans-serif"
-DEFAULT_CHAT_FONT_SIZE = 10
+# Points, not pixels: Qt scales this by the screen DPI. The transcript read
+# small at 10pt once messages moved into bubbles, which carry their own
+# padding and so give the text less room than the old flat document did.
+DEFAULT_CHAT_FONT_SIZE = 12
 DEFAULT_CHAT_LINE_HEIGHT = 1.5
 DEFAULT_CODE_FONT_FAMILY = "Courier New"
-DEFAULT_CODE_FONT_SIZE = 9
+# Points. One below the chat font: monospace glyphs are wider and read larger
+# than the prose around them, but at the old 9pt against 12pt prose, inline
+# code and code blocks looked like footnotes.
+DEFAULT_CODE_FONT_SIZE = 11
 DEFAULT_PYGMENTS_STYLE_DARK = "monokai"
 DEFAULT_PYGMENTS_STYLE_LIGHT = "default"
 DEFAULT_BUBBLE_PADDING = 12

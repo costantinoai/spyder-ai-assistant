@@ -114,10 +114,10 @@ All 23 theme color keys can be overridden via the JSON blob for power users.
 | Setting | Config Key | Default | Range |
 |---------|-----------|---------|-------|
 | Chat font family | `chat_font_family` | `sans-serif` | System fonts |
-| Chat font size | `chat_font_size` | `10` pt | 6-24 |
+| Chat font size | `chat_font_size` | `12` pt | 6-24 |
 | Line height | `chat_line_height` | `1.5` | 1.0-3.0 |
 | Code font family | `code_font_family` | `Courier New` | System fonts |
-| Code font size | `code_font_size` | `9` pt | 6-24 |
+| Code font size | `code_font_size` | `11` pt | 6-24 |
 | Syntax theme (dark) | `pygments_style_dark` | `monokai` | Pygments styles |
 | Syntax theme (light) | `pygments_style_light` | `default` | Pygments styles |
 | Bubble padding | `bubble_padding` | `12` px | 4-32 |
