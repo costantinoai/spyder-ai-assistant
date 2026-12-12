@@ -80,7 +80,7 @@ class InlinePromptController(QObject):
         """Open the box on ``editor``, or focus the one already open there."""
         session = self._sessions.get(editor)
         if session is not None:
-            session["overlay"].open_at_cursor()
+            session["overlay"].open_at_cursor(session["target"]["end"])
             return session["overlay"]
 
         # Ghost text first: a visible suggestion is text in the document and
@@ -105,7 +105,8 @@ class InlinePromptController(QObject):
         overlay.sig_cancel_requested.connect(lambda: self._cancel(editor))
         overlay.sig_closed.connect(lambda: self._closed(editor))
         logger.info("Inline prompt opened on %s", describe_target(target))
-        overlay.open_at_cursor()
+        # Under the target's last line: the code it applies to stays in view.
+        overlay.open_at_cursor(target["end"])
         return overlay
 
     def close(self, editor):
@@ -127,7 +128,10 @@ class InlinePromptController(QObject):
     # --- the request ----------------------------------------------------------------
     def _send(self, editor, instruction):
         """Send the instruction about the target as a detached request."""
-        session = self._sessions[editor]
+        session = self._sessions.get(editor)
+        if session is None:
+            # A box that already closed; its session is gone.
+            return
         messages = build_inline_messages(
             instruction, session["target"], self._editor_context(editor)
         )
@@ -141,7 +145,9 @@ class InlinePromptController(QObject):
 
     def _cancel(self, editor):
         """Stop the running request; the box stays open with its text."""
-        session = self._sessions[editor]
+        session = self._sessions.get(editor)
+        if session is None:
+            return
         if session["request_id"]:
             self._pane.cancel_detached_request(session["request_id"])
             logger.info("Inline prompt request %s cancelled", session["request_id"])
