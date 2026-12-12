@@ -74,8 +74,15 @@ class ChatSession:
         prompt_preset_id=None,
         temperature_override=None,
         max_tokens_override=None,
-        display_factory=None,
+        *,
+        display_factory,
     ):
+        """Build one tab's state and its transcript widget.
+
+        ``display_factory(parent)`` makes the transcript (the pane passes its
+        bubble transcript factory). It is required: a session without one
+        would have no transcript the product renders.
+        """
         ChatSession._counter += 1
         default_title = title or f"Chat {ChatSession._counter}"
         record = make_chat_session_record(
@@ -88,10 +95,6 @@ class ChatSession:
             temperature_override=temperature_override,
             max_tokens_override=max_tokens_override,
         )
-        if display_factory is None:
-            from spyder_ai_assistant.widgets.chat_display import ChatDisplay
-
-            display_factory = ChatDisplay
         self.display = display_factory(parent)
         self.session_id = record["session_id"]
         self.title = record["title"]

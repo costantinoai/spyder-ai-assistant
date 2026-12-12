@@ -14,8 +14,8 @@ code blocks visually contained within their message bubble.
 
 The renderer holds only plain configuration (a theme colour dict, code
 font, Pygments styles) and pure text state, so any widget that shows a
-transcript can reuse it without owning a QTextEdit. ``ChatDisplay``
-delegates its whole markdown pipeline here.
+transcript can reuse it without owning a QTextEdit; the bubble transcript
+(``MessageList``) renders every message through it.
 """
 
 import re

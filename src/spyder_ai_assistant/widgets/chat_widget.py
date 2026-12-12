@@ -10,7 +10,7 @@ Architecture:
     ChatWorker ──signals──> UI (main thread)
 
 Multi-tab design:
-    - ChatSession: holds a ChatDisplay + messages list for one conversation
+    - ChatSession: holds a transcript (MessageList) + messages list for one conversation
     - QTabWidget: manages multiple ChatSessions with closable tabs
     - The input, buttons, worker, and toolbar are shared across all tabs
     - Streaming always targets the tab that initiated the request
@@ -169,7 +169,7 @@ class ChatWidget(PluginMainWidget):
     sig_update_provider_settings = Signal(dict)
 
     # Emitted when the user clicks "Apply..." on a code block.
-    # Bubbles up from ChatDisplay so the plugin can open the apply preview.
+    # Bubbles up from the transcript so the plugin can open the apply preview.
     sig_apply_code = Signal(str)
 
     # The answer or the error of a detached request (one that is not a chat
@@ -845,7 +845,7 @@ class ChatWidget(PluginMainWidget):
 
     @property
     def chat_display(self):
-        """The ChatDisplay of the active tab.
+        """The transcript (MessageList) of the active tab.
 
         Convenience property for backward compatibility with code that
         accesses self.chat_display directly (e.g., plugin error messages).
@@ -1212,7 +1212,7 @@ class ChatWidget(PluginMainWidget):
         # selection change (manual or programmatic) re-evaluates them.
         self._sync_send_controls()
 
-    # --- Appearance config keys that map to ChatDisplay.update_appearance ---
+    # --- Appearance config keys that map to MessageList.update_appearance ---
     _APPEARANCE_KEYS = ASSISTANT_APPEARANCE_KEYS
 
     def _initialize_session(self, session):
@@ -1264,7 +1264,7 @@ class ChatWidget(PluginMainWidget):
         self._sync_send_controls()
 
     def _apply_current_appearance(self, display):
-        """Apply all current appearance config values to one ChatDisplay."""
+        """Apply all current appearance config values to one transcript."""
         display.update_appearance(**self._current_appearance())
 
     def _current_appearance(self):
@@ -1339,7 +1339,7 @@ class ChatWidget(PluginMainWidget):
             self._apply_ui_theme()
 
     def update_all_display_appearance(self, **kwargs):
-        """Push appearance settings to all active ChatDisplay widgets.
+        """Push appearance settings to every open tab's transcript.
 
         Called by the plugin's @on_conf_change handlers when the user
         changes appearance settings (font, code font, bubble geometry, etc.).

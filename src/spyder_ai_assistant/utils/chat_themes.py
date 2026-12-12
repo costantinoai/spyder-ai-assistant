@@ -1,7 +1,7 @@
 """Built-in chat display color theme presets.
 
 Each preset provides both a dark and light variant with the same 23 color
-keys used by ChatDisplay._theme. The resolver function merges user overrides
+keys the transcript's design tokens are built from. The resolver function merges user overrides
 on top of the selected preset so individual colors can be customized without
 losing the base palette.
 
