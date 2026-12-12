@@ -20,6 +20,11 @@ import httpx
 from spyder_ai_assistant.utils.provider_profiles import compatible_api_url
 
 from spyder_ai_assistant.backend.client import OllamaClient
+from spyder_ai_assistant.backend.discovery import (
+    candidate_urls,
+    discover_servers,
+    server_label,
+)
 from spyder_ai_assistant.utils.constants import DEFAULT_OLLAMA_HOST
 from spyder_ai_assistant.utils.error_messages import describe_provider_failure
 from spyder_ai_assistant.utils.provider_profiles import (
@@ -348,10 +353,13 @@ class ChatProviderRegistry:
     def __init__(self, settings=None):
         self._settings = dict(settings or {})
         self._providers = self._build_providers()
+        # Providers for local servers found by discovery, rebuilt on every
+        # model refresh: a server started or stopped since is picked up.
+        self._discovered = {}
 
     def close(self):
         """Close every provider's client (called before a registry rebuild)."""
-        for provider in self._providers.values():
+        for provider in [*self._providers.values(), *self._discovered.values()]:
             provider.close()
 
     def list_models(self):
@@ -360,10 +368,15 @@ class ChatProviderRegistry:
         return models
 
     def list_models_with_diagnostics(self):
-        """Return models plus one diagnostic record per configured provider."""
+        """Return models plus one diagnostic record per configured provider.
+
+        Local servers are looked for first (when discovery is on), so the
+        list also holds every one that answers now.
+        """
+        self._refresh_discovered()
         models = []
         diagnostics = []
-        for provider in self._providers.values():
+        for provider in [*self._providers.values(), *self._discovered.values()]:
             diagnostic = provider.describe()
             try:
                 if not provider.is_configured():
@@ -432,17 +445,46 @@ class ChatProviderRegistry:
 
     def chat_stream(self, provider_id, model, messages, options=None):
         """Stream one chat response from the requested provider."""
-        provider = self._providers.get(provider_id)
+        provider = self._providers.get(provider_id) or self._discovered.get(provider_id)
         if provider is None:
             raise RuntimeError(f"Unknown chat provider: {provider_id}")
         yield from provider.chat_stream(model, messages, options)
 
     def describe_provider(self, provider_id):
         """Return one provider diagnostic-like record without probing it."""
-        provider = self._providers.get(provider_id)
+        provider = self._providers.get(provider_id) or self._discovered.get(provider_id)
         if provider is None:
             return {}
         return provider.describe()
+
+    def _refresh_discovered(self):
+        """Replace the discovered providers with the local servers answering now."""
+        for provider in self._discovered.values():
+            provider.close()
+        self._discovered = {}
+        if not self._settings.get("discover_local_servers", True):
+            return
+        configured = [
+            provider.endpoint
+            for provider in self._providers.values()
+            if provider.provider_kind == PROVIDER_KIND_OPENAI_COMPATIBLE
+        ]
+        candidates = candidate_urls(
+            self._settings.get("discovery_extra_urls", ""),
+            configured_urls=configured,
+            ollama_host=self._settings.get("ollama_host", DEFAULT_OLLAMA_HOST),
+        )
+        for url in discover_servers(candidates):
+            provider_id = f"local:{url.split('//', 1)[-1]}"
+            self._discovered[provider_id] = OpenAICompatibleChatProvider(
+                url, provider_id=provider_id, provider_label=server_label(url)
+            )
+        if self._discovered:
+            logger.info(
+                "Found %d local model server(s): %s",
+                len(self._discovered),
+                ", ".join(p.endpoint for p in self._discovered.values()),
+            )
 
     def _build_providers(self):
         """Instantiate every known chat provider from one settings snapshot."""
