@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+### Added
+
+- **Skills.** Type `/` in the chat box for your installed skills and the
+  chat commands (`/new`, `/sessions`, `/mode`, `/export`, `/settings`,
+  `/regenerate`, `/skills`, `/skill-off`), filter as you type, and pick with
+  Enter or Tab. Picking a skill attaches its `SKILL.md` instructions to that
+  tab for the rest of the conversation; the footer hint and the `Settings*`
+  marker say which one is active, and `/skill-off` detaches it. A skill stays
+  with its tab and is not inherited by a new tab or a session reopened from
+  history
+- skills are read from the folders Claude Code, Codex and OpenCode already
+  use -- `.claude/skills/`, `.codex/skills/` and `.opencode/skills/` in the
+  open project, the same three under your home directory, installed Claude
+  plugin marketplaces, and folders you add yourself -- so one skill folder
+  serves every tool instead of being copied per client. Project scope wins a
+  name collision, and the Skills dialog says which skill shadowed which
+- a skill found on your machine is offered, never enabled. A scan that turns
+  up something new shows one notice row in the pane; **Review** opens the
+  Skills dialog, where New, Available and Ignored each carry their count.
+  Ignoring a skill leaves its files alone, because they belong to the tool
+  that installed them
+- **Install folder...** and **Install .zip...** in the Skills dialog copy a
+  skill into the plugin's own folder, never into another tool's. An archive
+  is treated as untrusted input: entries that would write outside the
+  destination are refused, symlink entries are refused, and entry-count and
+  expanded-size limits apply
+- the model can read the files a skill bundles (`references/`, `scripts/`,
+  anything beside `SKILL.md`) by relative path, scoped to that skill's own
+  folder. Offered only while a skill is attached and only when it ships
+  files worth reading, so a session that uses no skills pays nothing for it
+- a skill may ship scripts. The model can ask to run one, and you are shown
+  the skill's scope, the resolved interpreter and command, the working
+  directory, the limits and the script's full text before anything runs,
+  with Cancel as the default button. An approval is remembered against the
+  script's contents, so an edited script asks again, and approvals are
+  stored globally so a repository cannot ship its own. Runs are bounded in
+  output and wall-clock time
+- **Skills** under Assistant Settings > Advanced: the switch, extra skill
+  folders, the instruction limit, and whether bundled scripts may run at all
+
 ### Changed
 
 - Chat messages now use rounded widget bubbles with gradients and shadows.

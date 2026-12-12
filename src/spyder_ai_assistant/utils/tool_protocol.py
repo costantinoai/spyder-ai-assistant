@@ -60,6 +60,26 @@ RUNTIME_TOOL_NAMES = (
 # reachable only through the confirmed MCP action.
 TOOL_RUNTIME_EXECUTE_CODE = "runtime.execute_code"
 
+# --- The active skill's own files ------------------------------------------
+
+# A skill ships its instructions in SKILL.md and, when it needs more, extra
+# files beside it. Reading one is a separate family because it is scoped to
+# one directory -- the attached skill's -- rather than to the project or the
+# kernel, and because it is offered only while a skill is attached.
+TOOL_SKILL_READ_FILE = "skill.read_file"
+
+# Running a script the skill ships. Unlike runtime.execute_code, this one *is*
+# requestable: the point of supporting bundled scripts is that the model can
+# reach for them. The gate is not the vocabulary but the confirmation -- the
+# user is shown the resolved command and the script's text, and nothing runs
+# until they accept. That invariant lives in the plugin, where the only call
+# path to the runner is inside the accepted branch.
+TOOL_SKILL_RUN_SCRIPT = "skill.run_script"
+
+SKILL_TOOL_NAMES = (TOOL_SKILL_READ_FILE, TOOL_SKILL_RUN_SCRIPT)
+
+SKILL_TOOL_PREFIXES = ("skill.",)
+
 # --- Result envelopes ------------------------------------------------------
 
 # Metadata every runtime result carries besides "ok", "tool" and "payload".
@@ -88,15 +108,44 @@ NO_ACTIVE_CONSOLE_MESSAGE = "No active IPython console is available."
 # --- Routing and status vocabulary -----------------------------------------
 
 
-def is_project_tool(tool):
-    """Return whether ``tool`` belongs to the project/git family.
+FAMILY_PROJECT = "project"
+FAMILY_RUNTIME = "runtime"
+FAMILY_SKILL = "skill"
 
-    The two families are executed very differently -- project tools are
+
+def tool_family(tool):
+    """Return which family executes ``tool``.
+
+    The families are executed very differently -- project and skill tools are
     filesystem work that runs on a worker thread, runtime tools talk to a
     kernel client on the GUI thread -- so the test for "which family" lives
     here rather than being spelled out at each dispatch site.
+
+    Runtime is the default rather than a fourth answer: an unknown name has
+    already been refused by the request parser, and the runtime executor
+    returns the "unsupported tool" error for anything that slips through.
     """
-    return str(tool or "").startswith(PROJECT_TOOL_PREFIXES)
+    name = str(tool or "")
+    if name.startswith(PROJECT_TOOL_PREFIXES):
+        return FAMILY_PROJECT
+    if name.startswith(SKILL_TOOL_PREFIXES):
+        return FAMILY_SKILL
+    return FAMILY_RUNTIME
+
+
+def is_project_tool(tool):
+    """Return whether ``tool`` belongs to the project/git family.
+
+    Kept as a thin wrapper over ``tool_family`` because it reads better at
+    the call sites that only care about that one family (the payload
+    formatter, the MCP bridge).
+    """
+    return tool_family(tool) == FAMILY_PROJECT
+
+
+def is_skill_tool(tool):
+    """Return whether ``tool`` reads the attached skill's own files."""
+    return tool_family(tool) == FAMILY_SKILL
 
 
 def describe_tool_activity(tool):

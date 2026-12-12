@@ -262,6 +262,7 @@ class AssistantSettingsDialog(QDialog):
         layout.addWidget(self._build_local_endpoint_group(advanced_tab))
         layout.addWidget(self._build_providers_group(advanced_tab))
         layout.addWidget(self._build_project_access_group(advanced_tab))
+        layout.addWidget(self._build_skills_group(advanced_tab))
         layout.addWidget(self._build_mcp_server_group(advanced_tab))
         layout.addWidget(self._build_client_setup_group(advanced_tab))
         layout.addStretch(1)
@@ -594,6 +595,77 @@ class AssistantSettingsDialog(QDialog):
         )
         access_form.addRow(self.project_tools_checkbox)
         return access_group
+
+    def _build_skills_group(self, parent):
+        """Return the Skills group: the switch, extra folders, and the caps.
+
+        Which skills are *used* is decided in the Skills dialog, not here:
+        that is a per-skill review, while these are the settings that apply to
+        all of them. The only reason to touch this group at all is to add a
+        folder the standard locations do not cover, or to change how much of a
+        long skill reaches the model.
+        """
+        skills_group = QGroupBox("Skills", parent)
+        skills_form = QFormLayout(skills_group)
+
+        self.skills_enabled_checkbox = QCheckBox(
+            "Offer installed skills in the chat input", skills_group
+        )
+        self.skills_enabled_checkbox.setToolTip(
+            "Reads the skill folders Claude Code, Codex and OpenCode use. "
+            "A skill is only invocable once you add it in the Skills dialog."
+        )
+        self.skills_enabled_checkbox.stateChanged.connect(
+            self._refresh_skill_options_enabled
+        )
+        skills_form.addRow(self.skills_enabled_checkbox)
+
+        self.skill_extra_dirs_edit = QPlainTextEdit(skills_group)
+        self.skill_extra_dirs_edit.setPlaceholderText(
+            "One folder per line. Leave empty to use only the standard "
+            "locations."
+        )
+        self.skill_extra_dirs_edit.setMaximumHeight(70)
+        skills_form.addRow("Extra skill folders", self.skill_extra_dirs_edit)
+
+        self.skill_max_body_spin = QSpinBox(skills_group)
+        self.skill_max_body_spin.setRange(
+            *ASSISTANT_OPTION_RANGES["skill_max_body_chars"]
+        )
+        self.skill_max_body_spin.setSingleStep(1_000)
+        self.skill_max_body_spin.setToolTip(
+            "An attached skill's instructions are sent with every turn, so a "
+            "very long skill is capped. Anything past the cap is cut, and the "
+            "model is told that it was."
+        )
+        skills_form.addRow("Instruction limit (characters)", self.skill_max_body_spin)
+
+        self.skill_scripts_checkbox = QCheckBox(
+            "Let a skill's bundled scripts be run, after confirmation",
+            skills_group,
+        )
+        self.skill_scripts_checkbox.setToolTip(
+            "Every run asks first and shows the script. Turn this off to "
+            "refuse outright, so the model cannot even ask."
+        )
+        skills_form.addRow(self.skill_scripts_checkbox)
+
+        self._refresh_skill_options_enabled()
+        return skills_group
+
+    def _refresh_skill_options_enabled(self):
+        """Grey out the skill options while skills are switched off.
+
+        Same reason the ghost-text delays are greyed out in manual-only mode:
+        a setting that cannot take effect should not look adjustable.
+        """
+        enabled = self.skills_enabled_checkbox.isChecked()
+        for widget in (
+            self.skill_extra_dirs_edit,
+            self.skill_max_body_spin,
+            self.skill_scripts_checkbox,
+        ):
+            widget.setEnabled(enabled)
 
     def _build_mcp_server_group(self, parent):
         """Return the Embedded MCP server group: host, port, and status."""
@@ -981,6 +1053,11 @@ class AssistantSettingsDialog(QDialog):
         self.manual_only_checkbox.setChecked(settings["completion_manual_only"])
         self._refresh_ghost_timing_enabled()
         self.project_tools_checkbox.setChecked(settings["project_tools_enabled"])
+        self.skills_enabled_checkbox.setChecked(settings["skills_enabled"])
+        self.skill_extra_dirs_edit.setPlainText(settings["skill_extra_dirs"])
+        self.skill_max_body_spin.setValue(settings["skill_max_body_chars"])
+        self.skill_scripts_checkbox.setChecked(settings["skill_scripts_enabled"])
+        self._refresh_skill_options_enabled()
         self.completion_temperature_spin.setValue(settings["completion_temperature"])
         self.completion_max_tokens_spin.setValue(settings["completion_max_tokens"])
         self.debounce_spin.setValue(settings["debounce_ms"])
@@ -1146,6 +1223,10 @@ class AssistantSettingsDialog(QDialog):
             "completions_enabled": bool(self.completions_enabled_checkbox.isChecked()),
             "completion_manual_only": bool(self.manual_only_checkbox.isChecked()),
             "project_tools_enabled": bool(self.project_tools_checkbox.isChecked()),
+            "skills_enabled": bool(self.skills_enabled_checkbox.isChecked()),
+            "skill_extra_dirs": self.skill_extra_dirs_edit.toPlainText(),
+            "skill_max_body_chars": int(self.skill_max_body_spin.value()),
+            "skill_scripts_enabled": bool(self.skill_scripts_checkbox.isChecked()),
             "completion_temperature": float(self.completion_temperature_spin.value()),
             "completion_max_tokens": int(self.completion_max_tokens_spin.value()),
             "debounce_ms": int(self.debounce_spin.value()),

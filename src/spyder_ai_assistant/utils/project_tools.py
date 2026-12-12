@@ -42,7 +42,9 @@ from spyder_ai_assistant.utils.project_files import (
 )
 from spyder_ai_assistant.utils.tool_protocol import (
     PROJECT_TOOL_NAMES,  # noqa: F401 -- re-exported for existing importers
-    is_project_tool,
+    FAMILY_PROJECT,
+    FAMILY_SKILL,
+    tool_family,
     TOOL_GIT_DIFF,
     TOOL_GIT_LOG,
     TOOL_GIT_STATUS,
@@ -73,14 +75,22 @@ GIT_TIMEOUT_S = 8
 _BINARY_SNIFF_BYTES = 4096
 
 
-def dispatch_chat_tool_request(request, runtime_executor, project_executor):
-    """Route one chat tool request to the runtime or the project executor.
+def dispatch_chat_tool_request(request, runtime_executor, project_executor,
+                               skill_executor=None):
+    """Route one chat tool request to the executor for its family.
 
-    The chat turn controller only knows "an executor"; this keeps the two
-    tool families separate without teaching the controller about either.
+    The chat turn controller only knows "an executor"; this keeps the
+    families separate without teaching the controller about any of them.
+
+    ``skill_executor`` is optional so a caller that does not offer the
+    attached skill's files -- the MCP bridge, which has no chat tab and so no
+    attached skill -- keeps working unchanged.
     """
-    if is_project_tool((request or {}).get("tool", "")):
+    family = tool_family((request or {}).get("tool", ""))
+    if family == FAMILY_PROJECT:
         return project_executor(request)
+    if family == FAMILY_SKILL and skill_executor is not None:
+        return skill_executor(request)
     return runtime_executor(request)
 
 

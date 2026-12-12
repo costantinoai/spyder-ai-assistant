@@ -8,14 +8,20 @@ import threading
 import time
 
 
-def run_bounded_command(command, *, max_bytes, timeout, env=None):
-    """Return (exit code, bytes, truncated), stopping excessive producers."""
+def run_bounded_command(command, *, max_bytes, timeout, env=None, cwd=None):
+    """Return (exit code, bytes, truncated), stopping excessive producers.
+
+    ``cwd`` is additive and defaults to inheriting the caller's directory, so
+    the git calls that were the first user of this helper are unaffected. A
+    skill script wants it: it runs in its own skill directory, which is where
+    its relative paths point.
+    """
     output = bytearray()
     truncated = threading.Event()
     deadline = time.monotonic() + timeout
     process = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, bufsize=0, env=env,
+        stderr=subprocess.STDOUT, bufsize=0, env=env, cwd=cwd,
         start_new_session=os.name == "posix",
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )

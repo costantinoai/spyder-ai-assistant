@@ -28,8 +28,16 @@ class ChatInput(QPlainTextEdit):
 
     submit_requested = Signal()
 
+    # Emitted when the input loses focus. The "/" popup closes on it: the
+    # popup itself never holds focus, so it cannot detect this for itself.
+    focus_lost = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        # Consulted before this widget's own key handling; see
+        # set_key_interceptor. None until something installs one, so the input
+        # keeps working on its own.
+        self._key_interceptor = None
         self.setPlaceholderText(
             "Ask about your code…"
         )
@@ -72,8 +80,38 @@ class ChatInput(QPlainTextEdit):
         if event.oldSize().width() != event.size().width():
             self._auto_resize()
 
+    def focusOutEvent(self, event):
+        """Report losing focus so an attached popup can close itself."""
+        super().focusOutEvent(event)
+        self.focus_lost.emit()
+
+    def set_key_interceptor(self, interceptor):
+        """Install a callable consulted before this widget handles a key.
+
+        Called as ``interceptor(event) -> bool``; returning True means the
+        event was consumed and this widget should ignore it. The ``/`` popup
+        uses it so Enter can accept the highlighted row instead of sending the
+        message, which requires being asked *before* the Enter branch below.
+
+        A callable rather than an event filter: Qt runs filters newest-first,
+        which has already caused a misdiagnosis in this project, a
+        ``QPlainTextEdit`` would need the filter on its viewport as well, and
+        an override can be driven directly with a crafted ``QKeyEvent`` in a
+        headless test, where synthetic key presses are unreliable.
+
+        Args:
+            interceptor: The callable, or None to remove one.
+        """
+        self._key_interceptor = interceptor
+
     def keyPressEvent(self, event):
         """Handle Enter to submit, Shift+Enter for newline."""
+        # Asked first, so a visible popup owns navigation and acceptance.
+        # Anything it does not consume falls through untouched, which is how
+        # typing keeps filtering the list.
+        if self._key_interceptor is not None and self._key_interceptor(event):
+            return
+
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
             if event.modifiers() & Qt.ShiftModifier:
                 # Shift+Enter: insert a newline for multi-line messages
