@@ -31,6 +31,9 @@ from spyder_ai_assistant.utils.prompt_library import (
 
 logger = logging.getLogger(__name__)
 
+# The levels a transcript notice can have, as the displays draw them.
+NOTICE_LEVELS = ("info", "warning", "error")
+
 
 CHAT_SESSION_STATE_VERSION = 4
 GLOBAL_CHAT_STATE_FILENAME = "spyder-ai-assistant-chat-sessions.json"
@@ -301,12 +304,29 @@ def _normalize_messages(messages):
         if not isinstance(content, str):
             content = str(content)
 
-        normalized.append({
-            "role": role,
-            "content": content,
-        })
+        entry = {"role": role, "content": content}
+        # What the transcript showed about this reply (a proposed edit and
+        # its outcome, a turn stopped at the limit), so a restored session
+        # shows it again. Only replies carry notices.
+        notices = _normalize_notices(message.get("notices")) if role == "assistant" else []
+        if notices:
+            entry["notices"] = notices
+        normalized.append(entry)
 
     return normalized
+
+
+def _normalize_notices(notices):
+    """Return the valid ``{"level", "text"}`` notices of one reply, in order."""
+    if not isinstance(notices, list):
+        return []
+    return [
+        {"level": notice["level"], "text": notice["text"]}
+        for notice in notices
+        if isinstance(notice, dict)
+        and notice.get("level") in NOTICE_LEVELS
+        and isinstance(notice.get("text"), str)
+    ]
 
 
 def _normalize_session_id(value):

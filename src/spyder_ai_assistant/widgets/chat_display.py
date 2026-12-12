@@ -69,6 +69,7 @@ from spyder_ai_assistant.utils.transcript import (
     STREAM_RENDER_INTERVAL_MS,
     dispatch_anchor,
     open_web_link,
+    replay_messages,
     resolve_appearance,
     split_thinking,
     thinking_html,
@@ -956,13 +957,7 @@ class ChatDisplay(QTextEdit):
         self._batch_render = True
         try:
             self.clear_conversation()
-            for message in messages:
-                role = message.get("role")
-                content = message.get("content", "")
-                if role == "user":
-                    self.append_user_message(content)
-                elif role == "assistant":
-                    self.append_assistant_message(content)
+            replay_messages(self, messages)
         finally:
             self._batch_render = False
         self._set_document_html(self._html_content)

@@ -51,6 +51,7 @@ from spyder_ai_assistant.utils.transcript import (
     has_code_block,
     next_stream_interval_ms,
     open_web_link,
+    replay_messages,
     resolve_appearance,
     split_thinking,
     thinking_html,
@@ -955,13 +956,7 @@ class MessageList(QScrollArea):
         self.clear_conversation()
         self._batch_render = True
         try:
-            for message in messages or []:
-                role = message.get("role")
-                content = message.get("content", "")
-                if role == "user":
-                    self.append_user_message(content)
-                elif role == "assistant":
-                    self.append_assistant_message(content)
+            replay_messages(self, messages)
         finally:
             self._batch_render = False
         self._scroll_to_bottom()
