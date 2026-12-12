@@ -1527,9 +1527,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._req_cache_keys.clear()
         self._req_cycle_keys.clear()
         self._req_related_terms.clear()
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+        self._drop_cached_completions()
         self._visible_ghosts.clear()
         self._dismissed_targets.clear()
         logger.info("AI completion provider shut down")
@@ -2276,9 +2274,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             backend_settings.get("profile_id", ""),
         )
         self._worker.update_backend_settings(backend_settings)
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+        self._drop_cached_completions()
         if self.get_conf("completions_enabled"):
             self._set_ready_status()
             self._request_model_warm_up(backend_settings)
@@ -2387,9 +2383,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._model_fallback = ""
         self._invalidate_backend_requests()
         self._last_warm_up_detail = ""
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+        self._drop_cached_completions()
         if self.get_conf("completions_enabled"):
             self._set_ready_status()
             self._request_model_warm_up()
@@ -2404,28 +2398,30 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         if following_chat:
             self._invalidate_backend_requests()
             self._last_warm_up_detail = ""
-            self._completion_cache.clear()
-            self._candidate_store.clear()
-            self._shown_candidates.clear()
+            self._drop_cached_completions()
             if self.get_conf("completions_enabled"):
                 self._set_ready_status()
                 self._request_model_warm_up()
 
-    @on_conf_change(option="completion_temperature")
-    def on_completion_temperature_changed(self, _value):
-        """Drop cached completions when the generation temperature changes."""
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+    @on_conf_change(option=["completion_temperature", "completion_max_tokens"])
+    def on_completion_generation_changed(self, _option, _value):
+        """Drop cached completions when the temperature or token budget changes.
+
+        A stored suggestion was made under the old values, so showing it again
+        would not reflect the new setting.
+        """
+        self._drop_cached_completions()
         self._invalidate_backend_requests(warm_up=False)
 
-    @on_conf_change(option="completion_max_tokens")
-    def on_completion_max_tokens_changed(self, _value):
-        """Drop cached completions when the completion budget changes."""
+    def _drop_cached_completions(self):
+        """Forget every cached, stored and shown suggestion.
+
+        Used whenever the backend, the model or a generation setting changes:
+        a suggestion made under the old one must not come back.
+        """
         self._completion_cache.clear()
         self._candidate_store.clear()
         self._shown_candidates.clear()
-        self._invalidate_backend_requests(warm_up=False)
 
     def _invalidate_backend_requests(self, *, warm_up=True):
         """Keep late completion and warm-up results on their original backend."""

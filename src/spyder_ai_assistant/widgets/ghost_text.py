@@ -56,6 +56,22 @@ MANUAL_REQUEST_DEDUP_WINDOW_S = 0.5
 POST_ACCEPT_COMPLETION_DELAY_MS = 75
 
 
+def is_manual_completion_shortcut(event):
+    """Return True when a key event is the manual suggestion key, Ctrl+Shift+Space.
+
+    Shared by the editor's own event filter and the plugin's application-level
+    fallback, so both recognise exactly the same key.
+    """
+    modifiers = event.modifiers()
+    required = Qt.ControlModifier | Qt.ShiftModifier
+    disallowed = Qt.AltModifier | Qt.MetaModifier
+    return (
+        event.key() == Qt.Key_Space
+        and (modifiers & required) == required
+        and not (modifiers & disallowed)
+    )
+
+
 class _GhostEventFilter(QObject):
     """Event filter for intercepting key events on the editor.
 
@@ -68,18 +84,6 @@ class _GhostEventFilter(QObject):
         self._manager = manager
         self._editor = editor
         self._manual_shortcut_override_active = False
-
-    @staticmethod
-    def _is_manual_completion_shortcut(event):
-        """Return True when the event matches Ctrl+Shift+Space."""
-        modifiers = event.modifiers()
-        required = Qt.ControlModifier | Qt.ShiftModifier
-        disallowed = Qt.AltModifier | Qt.MetaModifier
-        return (
-            event.key() == Qt.Key_Space
-            and (modifiers & required) == required
-            and not (modifiers & disallowed)
-        )
 
     def eventFilter(self, obj, event):
         """Intercept key events for ghost text acceptance/dismissal."""
@@ -103,7 +107,7 @@ class _GhostEventFilter(QObject):
             # Spyder's own Ctrl+Space, which never reaches request_completion).
             self._manager.resume_suggestions("keypress")
 
-        if self._is_manual_completion_shortcut(event):
+        if is_manual_completion_shortcut(event):
             if event.type() == QEvent.ShortcutOverride:
                 self._manual_shortcut_override_active = True
                 logger.info(

@@ -15,6 +15,7 @@ from qtpy.QtWidgets import (
     QTextEdit,
     QVBoxLayout,
 )
+from spyder_ai_assistant.widgets.table_rows import current_record, select_row_by_data
 
 
 class ExchangeDeleteDialog(QDialog):
@@ -81,13 +82,10 @@ class ExchangeDeleteDialog(QDialog):
 
     def select_exchange_index(self, exchange_index):
         """Select one exchange row programmatically by exchange index."""
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item is not None and item.data(Qt.UserRole) == exchange_index:
-                self.table.selectRow(row)
-                self._on_selection_changed()
-                return True
-        return False
+        if not select_row_by_data(self.table, exchange_index):
+            return False
+        self._on_selection_changed()
+        return True
 
     def request_delete(self):
         """Accept the dialog programmatically as if Delete were clicked."""
@@ -111,10 +109,7 @@ class ExchangeDeleteDialog(QDialog):
 
     def _current_row(self):
         """Return the currently selected exchange row payload."""
-        current_row = self.table.currentRow()
-        if current_row < 0 or current_row >= len(self._rows):
-            return None
-        return self._rows[current_row]
+        return current_record(self.table, self._rows)
 
     def _on_selection_changed(self):
         """Refresh preview and button state for the current exchange."""

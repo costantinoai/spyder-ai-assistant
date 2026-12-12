@@ -112,7 +112,10 @@ from spyder_ai_assistant.widgets.config_page import AIChatConfigPage
 from spyder_ai_assistant.widgets.code_apply_dialog import CodeApplyDialog
 from spyder_ai_assistant.widgets.project_edit_dialog import ProjectEditDialog
 from spyder_ai_assistant.widgets.inline_prompt_controller import InlinePromptController
-from spyder_ai_assistant.widgets.ghost_text import GhostTextManager
+from spyder_ai_assistant.widgets.ghost_text import (
+    GhostTextManager,
+    is_manual_completion_shortcut,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -139,25 +142,13 @@ class _ManualCompletionShortcutFilter(QObject):
         self._plugin = plugin
         self._shortcut_override_active = False
 
-    @staticmethod
-    def _is_manual_completion_shortcut(event):
-        """Return True when the event matches Ctrl+Shift+Space."""
-        modifiers = event.modifiers()
-        required = Qt.ControlModifier | Qt.ShiftModifier
-        disallowed = Qt.AltModifier | Qt.MetaModifier
-        return (
-            event.key() == Qt.Key_Space
-            and (modifiers & required) == required
-            and not (modifiers & disallowed)
-        )
-
     def eventFilter(self, obj, event):
         """Forward Ctrl+Shift+Space when the active editor has focus."""
         del obj
         if event.type() not in (QEvent.ShortcutOverride, QEvent.KeyPress):
             return False
 
-        if not self._is_manual_completion_shortcut(event):
+        if not is_manual_completion_shortcut(event):
             return False
 
         if not self._plugin._editor_has_manual_completion_focus():

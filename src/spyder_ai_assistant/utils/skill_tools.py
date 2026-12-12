@@ -31,7 +31,7 @@ from spyder_ai_assistant.utils.skill_library import (
     IGNORED_ENTRY_NAMES,
     SKILL_FILENAME,
 )
-from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_READ_FILE
+from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_READ_FILE, tool_result
 
 
 logger = logging.getLogger(__name__)
@@ -166,15 +166,9 @@ class SkillToolsService:
             )
 
         logger.info("Skill tool %s completed (%s)", prepared.tool, note or "ok")
-        return {
-            "ok": True,
-            "tool": prepared.tool,
-            "source": "skill",
-            "root": prepared.root,
-            "payload": payload,
-            "query_note": note,
-            "error": "",
-        }
+        return tool_result(
+            "skill", prepared.tool, root=prepared.root, payload=payload, query_note=note
+        )
 
     def execute_request(self, request) -> dict:
         """Prepare and run in one call, for callers on a single thread."""
@@ -183,15 +177,7 @@ class SkillToolsService:
     @staticmethod
     def error_result(tool, message, root=""):
         """Return the failure envelope for one skill tool call."""
-        return {
-            "ok": False,
-            "tool": tool,
-            "source": "skill",
-            "root": root,
-            "payload": {},
-            "query_note": "",
-            "error": message,
-        }
+        return tool_result("skill", tool, root=root, error=message)
 
     # --- internals ----------------------------------------------------
 

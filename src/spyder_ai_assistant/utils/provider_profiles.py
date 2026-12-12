@@ -134,6 +134,11 @@ def _new_profile_id():
     return uuid.uuid4().hex[:10]
 
 
+# The request path of a chat answer on an OpenAI-compatible endpoint, under
+# the /v1 URL that compatible_api_url builds.
+CHAT_COMPLETIONS_PATH = "/chat/completions"
+
+
 def compatible_api_url(base_url):
     """Accept either an endpoint root or an explicit compatible /v1 URL."""
     url = str(base_url or '').strip().rstrip('/')
@@ -195,7 +200,7 @@ def describe_base_url_problem(base_url):
     if problem:
         return problem
     lowered = text.rstrip("/").lower()
-    if lowered.endswith("/models") or "/chat/completions" in lowered:
+    if lowered.endswith("/models") or CHAT_COMPLETIONS_PATH in lowered:
         # compatible_api_url appends /v1 and the client then requests
         # /models, so a full request path here is requested twice over.
         return "Enter the endpoint root or its /v1 URL; the request path is added for you"

@@ -175,3 +175,40 @@ def describe_tool_activity(tool):
     if is_project_tool(name):
         return f"{name}..."
     return "Inspecting runtime..."
+
+
+def tool_result(source, tool, *, root="", payload=None, query_note="", error=""):
+    """Return the result envelope of one project or skill tool call.
+
+    One shape for both services and both outcomes, so the observation
+    formatter and the transcript read every result the same way.
+
+    Parameters
+    ----------
+    source : str
+        "project" or "skill": which service ran the tool.
+    tool : str
+        The tool name.
+    root : str
+        The folder the tool worked in.
+    payload : dict, optional
+        What the tool returned; empty on failure.
+    query_note : str
+        A short note on how the request was read (limits applied, ...).
+    error : str
+        The failure message; empty means success.
+
+    Returns
+    -------
+    dict
+        ``ok``, ``tool``, ``source``, ``root``, ``payload``, ``query_note``, ``error``.
+    """
+    return {
+        "ok": not error,
+        "tool": tool,
+        "source": source,
+        "root": root,
+        "payload": payload if payload is not None else {},
+        "query_note": query_note,
+        "error": error,
+    }

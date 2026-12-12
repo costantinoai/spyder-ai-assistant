@@ -22,6 +22,7 @@ from qtpy.QtWidgets import (
 from spyder_ai_assistant.utils.chat_persistence import (
     filter_chat_session_history_rows,
 )
+from spyder_ai_assistant.widgets.table_rows import current_record, select_row_by_data
 
 
 class SessionHistoryDialog(QDialog):
@@ -141,13 +142,10 @@ class SessionHistoryDialog(QDialog):
 
     def select_session_id(self, session_id):
         """Select one session row programmatically by id."""
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item is not None and item.data(Qt.UserRole) == session_id:
-                self.table.selectRow(row)
-                self._on_selection_changed()
-                return True
-        return False
+        if not select_row_by_data(self.table, session_id):
+            return False
+        self._on_selection_changed()
+        return True
 
     def request_action(self, action):
         """Accept the dialog programmatically with one action."""
@@ -220,10 +218,7 @@ class SessionHistoryDialog(QDialog):
 
     def _current_row(self):
         """Return the currently selected history row payload."""
-        current_row = self.table.currentRow()
-        if current_row < 0 or current_row >= len(self._visible_rows):
-            return None
-        return self._visible_rows[current_row]
+        return current_record(self.table, self._visible_rows)
 
     def _on_selection_changed(self):
         """Refresh the preview and button state from the current row."""

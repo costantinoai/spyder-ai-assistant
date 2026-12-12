@@ -16,7 +16,10 @@ import logging
 
 import httpx
 
-from spyder_ai_assistant.utils.provider_profiles import compatible_api_url
+from spyder_ai_assistant.utils.provider_profiles import (
+    CHAT_COMPLETIONS_PATH,
+    compatible_api_url,
+)
 
 from spyder_ai_assistant.backend import cli_providers
 from spyder_ai_assistant.backend.client import OllamaClient
@@ -168,7 +171,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         usage = {}
         with self._get_client().stream(
             "POST",
-            "/chat/completions",
+            CHAT_COMPLETIONS_PATH,
             json=payload,
         ) as response:
             response.raise_for_status()

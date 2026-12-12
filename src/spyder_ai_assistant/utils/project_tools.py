@@ -45,6 +45,7 @@ from spyder_ai_assistant.utils.tool_protocol import (
     FAMILY_PROJECT,
     FAMILY_SKILL,
     tool_family,
+    tool_result,
     TOOL_GIT_DIFF,
     TOOL_GIT_LOG,
     TOOL_GIT_STATUS,
@@ -279,15 +280,9 @@ class ProjectToolsService:
                 tool, f"{tool} failed: {error}", root=prepared.root,
             )
         logger.info("Project tool %s completed (%s)", tool, note or "ok")
-        return {
-            "ok": True,
-            "tool": tool,
-            "source": "project",
-            "root": prepared.root,
-            "payload": payload,
-            "query_note": note,
-            "error": "",
-        }
+        return tool_result(
+            "project", tool, root=prepared.root, payload=payload, query_note=note
+        )
 
     def execute_request(self, request) -> dict[str, Any]:
         """Execute one ``{"tool": ..., "args": {...}}`` request inline.
@@ -306,15 +301,7 @@ class ProjectToolsService:
         Public because a caller that runs the work on a worker thread has
         to build this itself when the worker raises.
         """
-        return {
-            "ok": False,
-            "tool": tool,
-            "source": "project",
-            "root": root,
-            "payload": {},
-            "query_note": "",
-            "error": message,
-        }
+        return tool_result("project", tool, root=root, error=message)
 
     @staticmethod
     def _resolve_path(root, relative):

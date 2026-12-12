@@ -12,7 +12,10 @@ import time
 import httpx
 
 from spyder_ai_assistant.utils.constants import DEFAULT_OLLAMA_HOST
-from spyder_ai_assistant.utils.provider_profiles import compatible_api_url
+from spyder_ai_assistant.utils.provider_profiles import (
+    CHAT_COMPLETIONS_PATH,
+    compatible_api_url,
+)
 from ollama import Client
 
 logger = logging.getLogger(__name__)
@@ -619,7 +622,7 @@ class OpenAICompatibleCompletionClient:
             payload.get("stop"),
         )
 
-        response = self._client.post("/chat/completions", json=payload)
+        response = self._client.post(CHAT_COMPLETIONS_PATH, json=payload)
         response.raise_for_status()
         data = response.json()
         choice = (data.get("choices") or [{}])[0]
