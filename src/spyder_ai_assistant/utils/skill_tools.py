@@ -31,8 +31,7 @@ from spyder_ai_assistant.utils.skill_library import (
     IGNORED_ENTRY_NAMES,
     SKILL_FILENAME,
 )
-from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_READ_FILE
-
+from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_READ_FILE, tool_result
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +45,27 @@ MAX_SKILL_FILE_BYTES = 2_000_000
 # as assets; reading those as text produces noise, not information.
 READABLE_SUFFIXES = frozenset(
     {
-        ".md", ".markdown", ".txt", ".rst",
-        ".py", ".sh", ".bash", ".js", ".ts",
-        ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-        ".csv", ".tsv", ".sql", ".html", ".css", ".xml",
+        ".md",
+        ".markdown",
+        ".txt",
+        ".rst",
+        ".py",
+        ".sh",
+        ".bash",
+        ".js",
+        ".ts",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".csv",
+        ".tsv",
+        ".sql",
+        ".html",
+        ".css",
+        ".xml",
     }
 )
 
@@ -74,6 +90,15 @@ class SkillToolsService:
     """Read files inside whichever skill is attached to the active chat tab."""
 
     def __init__(self, active_skill_resolver, enabled_resolver=None):
+        """Store how to find the attached skill and whether skills are on.
+
+        Parameters
+        ----------
+        active_skill_resolver : callable
+            Returns the attached skill's record, or None.
+        enabled_resolver : callable or None
+            Returns whether skills are enabled; None means always.
+        """
         # Returns the attached skill's record, or None. Asked per request
         # rather than captured, because the user can detach a skill or switch
         # tabs between one turn and the next.
@@ -88,7 +113,18 @@ class SkillToolsService:
         This half reads which skill the active tab is using, which is GUI
         state. The file access does not, which is why it lives in
         ``run_prepared``.
+
+        Parameters
+        ----------
+        request : dict
+            The tool request, with ``tool`` and ``args``.
+
+        Returns
+        -------
+        PreparedSkillRequest
+            The request with its skill folder, or with a ready error result.
         """
+        # Read the tool name and its arguments, tolerating a missing mapping.
         tool = str((request or {}).get("tool", "") or "")
         args = (request or {}).get("args") or {}
         if not isinstance(args, dict):
@@ -97,6 +133,8 @@ class SkillToolsService:
         # mutate underneath it.
         args = dict(args)
 
+        # Refuse early, in this order: unknown tool, skills switched off, no
+        # skill attached, skill folder gone.
         if tool != TOOL_SKILL_READ_FILE:
             return PreparedSkillRequest(
                 tool, args, result=self.error_result(tool, f"Unsupported tool: {tool}")
@@ -145,7 +183,18 @@ class SkillToolsService:
 
         Returns the same envelope shape as the project and runtime tools, so
         the chat observation formatter treats all three alike.
+
+        Parameters
+        ----------
+        prepared : PreparedSkillRequest
+            The request from :meth:`prepare_request`.
+
+        Returns
+        -------
+        dict
+            The tool result envelope.
         """
+        # A request refused during preparation already carries its answer.
         if prepared.result is not None:
             return prepared.result
 
@@ -155,6 +204,8 @@ class SkillToolsService:
             prepared.skill_name,
             prepared.args,
         )
+        # A ValueError is a refusal written for the model; anything else is
+        # an unexpected failure that is also logged.
         try:
             payload, note = self._read_file(prepared.root, prepared.args)
         except ValueError as error:
@@ -166,37 +217,50 @@ class SkillToolsService:
             )
 
         logger.info("Skill tool %s completed (%s)", prepared.tool, note or "ok")
-        return {
-            "ok": True,
-            "tool": prepared.tool,
-            "source": "skill",
-            "root": prepared.root,
-            "payload": payload,
-            "query_note": note,
-            "error": "",
-        }
+        return tool_result(
+            "skill", prepared.tool, root=prepared.root, payload=payload, query_note=note
+        )
 
     def execute_request(self, request) -> dict:
-        """Prepare and run in one call, for callers on a single thread."""
+        """Prepare and run in one call, for callers on a single thread.
+
+        Parameters
+        ----------
+        request : dict
+            The tool request.
+
+        Returns
+        -------
+        dict
+            The tool result envelope.
+        """
         return self.run_prepared(self.prepare_request(request))
 
     @staticmethod
     def error_result(tool, message, root=""):
-        """Return the failure envelope for one skill tool call."""
-        return {
-            "ok": False,
-            "tool": tool,
-            "source": "skill",
-            "root": root,
-            "payload": {},
-            "query_note": "",
-            "error": message,
-        }
+        """Return the failure envelope for one skill tool call.
+
+        Parameters
+        ----------
+        tool : str
+            The tool name.
+        message : str
+            The failure message.
+        root : str
+            The skill folder, when known.
+
+        Returns
+        -------
+        dict
+            A failed tool result envelope.
+        """
+        return tool_result("skill", tool, root=root, error=message)
 
     # --- internals ----------------------------------------------------
 
     def _resolve_active_skill(self):
         """Return the attached skill's record, or None."""
+        # A failing resolver means "no skill", not an error for the caller.
         try:
             return self._active_skill_resolver() or None
         except Exception as error:
@@ -204,7 +268,26 @@ class SkillToolsService:
             return None
 
     def _read_file(self, root, args):
-        """Return the text of one file inside the skill directory."""
+        """Return the text of one file inside the skill directory.
+
+        Parameters
+        ----------
+        root : str
+            The skill folder, resolved.
+        args : dict
+            ``path`` and optional ``max_chars``.
+
+        Returns
+        -------
+        tuple of (dict, str)
+            ``{"path", "content", "truncated"}`` and a note.
+
+        Raises
+        ------
+        ValueError
+            When the file is missing, outside the skill, not text or too big.
+        """
+        # The path is required.
         relative = str(args.get("path", "") or "").strip()
         if not relative:
             raise ValueError(f"{TOOL_SKILL_READ_FILE} needs a 'path' argument.")
@@ -214,6 +297,8 @@ class SkillToolsService:
         # implementations that can drift apart.
         absolute = resolve_project_path(root, relative)
 
+        # Only regular files that are not tool metadata, have a text
+        # extension and fit the size limit are read.
         if not os.path.isfile(absolute):
             raise ValueError(f"No such file in the skill: {relative}")
 
@@ -235,6 +320,7 @@ class SkillToolsService:
                 f"{MAX_SKILL_FILE_BYTES} byte limit."
             )
 
+        # Read one character more than the cap, to know whether it was cut.
         max_chars = _bounded_max_chars(args.get("max_chars"))
         with open(absolute, "r", encoding="utf-8", errors="replace") as handle:
             text = handle.read(max_chars + 1)
@@ -253,7 +339,19 @@ class SkillToolsService:
 
 
 def _bounded_max_chars(value):
-    """Return a usable character cap from whatever the model asked for."""
+    """Return a usable character cap from whatever the model asked for.
+
+    Parameters
+    ----------
+    value : object
+        The requested ``max_chars``.
+
+    Returns
+    -------
+    int
+        A cap between 1 and ``MAX_SKILL_READ_CHARS``; the maximum when the
+        value is not a number.
+    """
     try:
         requested = int(value)
     except (TypeError, ValueError):
@@ -268,12 +366,23 @@ def build_skill_tools_instructions(record):
     Advertising the tool unconditionally would put instructions about reading
     a directory that does not exist into every turn of every session, which
     is exactly the prompt bloat the explicit-invocation design avoids.
+
+    Parameters
+    ----------
+    record : dict or None
+        The attached skill's record.
+
+    Returns
+    -------
+    str
+        The prompt section, or "" when there is nothing to read.
     """
     if not record:
         return ""
 
     from spyder_ai_assistant.utils.runtime_bridge import RUNTIME_REQUEST_TAG
 
+    # Offer only the files the tool would actually read.
     inventory = [
         entry
         for entry in _skill_file_names(record)
@@ -301,7 +410,19 @@ def build_skill_tools_instructions(record):
 
 
 def _skill_file_names(record):
-    """Return the skill's own files, one level deep, as relative paths."""
+    """Return the skill's own files, one level deep, as relative paths.
+
+    Parameters
+    ----------
+    record : dict
+        The skill's record.
+
+    Returns
+    -------
+    list of str
+        Files in the skill root (except SKILL.md) and in its direct
+        subfolders, in name order.
+    """
     root = record.get("resolved_directory") or record.get("directory") or ""
     names = []
     try:
@@ -309,6 +430,7 @@ def _skill_file_names(record):
     except OSError:
         return names
 
+    # Skip hidden and ignored entries; list a subfolder's visible files.
     for entry in entries:
         if entry.name.startswith(".") or entry.name in IGNORED_ENTRY_NAMES:
             continue

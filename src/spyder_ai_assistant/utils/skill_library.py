@@ -22,7 +22,6 @@ import logging
 import os
 import re
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -260,6 +259,7 @@ def _discover_plugin_marketplace_roots(home):
 
 # --- Parsing ---------------------------------------------------------------
 
+
 def normalize_skill_name(value):
     """Return a skill name in canonical form, or "" when unusable.
 
@@ -290,14 +290,59 @@ def parse_skill_file(path):
     raises: a malformed or hostile skill file must degrade to a reported
     problem, because this runs while building the list of every skill on the
     machine and one bad file cannot be allowed to hide the rest.
+
+    Parameters
+    ----------
+    path : str
+        Path of the SKILL.md file.
+
+    Returns
+    -------
+    dict
+        ``frontmatter``, ``body`` and ``errors``.
     """
+    # Read the file within the size limit; a failure is already the result.
+    text, problem = _read_skill_text(path)
+    if problem is not None:
+        return problem
+
+    # Separate the frontmatter from the markdown body.
+    frontmatter_text, body = split_frontmatter(text)
+    if frontmatter_text is None:
+        return {
+            "frontmatter": {},
+            "body": body,
+            "errors": [
+                f"{SKILL_FILENAME} does not start with a '---' frontmatter block"
+            ],
+        }
+
+    # Parse the frontmatter as YAML into a key/value mapping.
+    return _parse_frontmatter_yaml(frontmatter_text, body)
+
+
+def _read_skill_text(path):
+    """Read one SKILL.md as text, refusing oversized or unreadable files.
+
+    Parameters
+    ----------
+    path : str
+        Path of the SKILL.md file.
+
+    Returns
+    -------
+    tuple of (str or None, dict or None)
+        The text and None on success; None and the parse result that
+        reports the problem otherwise.
+    """
+    # The size is checked first, so a huge file is never read.
     try:
         size = os.path.getsize(path)
     except OSError as error:
-        return {"frontmatter": {}, "body": "", "errors": [f"unreadable: {error}"]}
+        return None, {"frontmatter": {}, "body": "", "errors": [f"unreadable: {error}"]}
 
     if size > MAX_SKILL_FILE_BYTES:
-        return {
+        return None, {
             "frontmatter": {},
             "body": "",
             "errors": [
@@ -306,20 +351,30 @@ def parse_skill_file(path):
             ],
         }
 
+    # Undecodable bytes are replaced, so an odd encoding still loads.
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
+            return handle.read(), None
     except OSError as error:
-        return {"frontmatter": {}, "body": "", "errors": [f"unreadable: {error}"]}
+        return None, {"frontmatter": {}, "body": "", "errors": [f"unreadable: {error}"]}
 
-    frontmatter_text, body = split_frontmatter(text)
-    if frontmatter_text is None:
-        return {
-            "frontmatter": {},
-            "body": body,
-            "errors": [f"{SKILL_FILENAME} does not start with a '---' frontmatter block"],
-        }
 
+def _parse_frontmatter_yaml(frontmatter_text, body):
+    """Parse the frontmatter text as YAML and check it is a mapping.
+
+    Parameters
+    ----------
+    frontmatter_text : str
+        The text between the two ``---`` fences.
+    body : str
+        The markdown body, passed through to the result.
+
+    Returns
+    -------
+    dict
+        ``frontmatter``, ``body`` and ``errors``, as for
+        :func:`parse_skill_file`.
+    """
     # Imported here, not at module scope: PyYAML is a declared runtime
     # dependency, but this module is imported by the chat pane, and a broken
     # or missing install must degrade to "no skills found" rather than take
@@ -330,9 +385,7 @@ def parse_skill_file(path):
         return {
             "frontmatter": {},
             "body": body,
-            "errors": [
-                "PyYAML is not installed, so skill frontmatter cannot be read"
-            ],
+            "errors": ["PyYAML is not installed, so skill frontmatter cannot be read"],
         }
 
     try:
@@ -346,6 +399,7 @@ def parse_skill_file(path):
             "errors": [f"frontmatter is not valid YAML: {error}"],
         }
 
+    # Empty frontmatter and non-mapping YAML are both reported, not raised.
     if loaded is None:
         return {"frontmatter": {}, "body": body, "errors": ["frontmatter is empty"]}
     if not isinstance(loaded, dict):
@@ -574,6 +628,7 @@ def find_skill(skills, name):
 
 # --- Prompt block ----------------------------------------------------------
 
+
 def build_skill_inventory(record):
     """Return the skill's own files as relative paths, for the prompt block.
 
@@ -589,12 +644,25 @@ def build_skill_inventory(record):
     entries = []
 
     def walk(directory, prefix, depth):
+        """Append the files under ``directory`` to ``entries``, recursively.
+
+        Parameters
+        ----------
+        directory : str
+            The folder to list.
+        prefix : str
+            Its path relative to the skill root, ending in "/" (or empty).
+        depth : int
+            Its depth below the skill root, starting at 1.
+        """
+        # Stop below the depth limit or once the list is full.
         if depth > INVENTORY_DEPTH or len(entries) >= MAX_INVENTORY_ENTRIES:
             return
         try:
             children = sorted(os.scandir(directory), key=lambda child: child.name)
         except OSError:
             return
+        # Hidden and ignored entries are skipped; folders are entered.
         for child in children:
             if len(entries) >= MAX_INVENTORY_ENTRIES:
                 return

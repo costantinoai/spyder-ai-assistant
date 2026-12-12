@@ -71,6 +71,7 @@ _EXTENSION_TO_LANGUAGE = {
     ".xml": "xml",
 }
 
+
 def _language_from_filename(filename):
     """Infer language from file extension.
 
@@ -87,6 +88,7 @@ def _language_from_filename(filename):
 # ---------------------------------------------------------------------------
 # Single-file context (active editor) — used by both chat and completions
 # ---------------------------------------------------------------------------
+
 
 def get_editor_context(editor, editor_plugin):
     """Extract the current editor state as a context dictionary.
@@ -168,6 +170,7 @@ def get_toolbar_context(editor, editor_plugin):
 # Multi-file context — all open files (for chat system prompt)
 # ---------------------------------------------------------------------------
 
+
 def get_open_files_context(editor_plugin, current_filename=""):
     """Get summaries of all open files (excluding the active one).
 
@@ -215,13 +218,15 @@ def get_open_files_context(editor_plugin, current_filename=""):
             if len(content) > MAX_OTHER_FILE_CHARS:
                 summary += f"\n... ({total_lines} lines total)"
 
-            results.append({
-                "filename": filename,
-                "basename": os.path.basename(filename),
-                "language": _language_from_filename(filename),
-                "summary": summary,
-                "total_lines": total_lines,
-            })
+            results.append(
+                {
+                    "filename": filename,
+                    "basename": os.path.basename(filename),
+                    "language": _language_from_filename(filename),
+                    "summary": summary,
+                    "total_lines": total_lines,
+                }
+            )
         except Exception as e:
             logger.debug("Failed to read open file %s: %s", filename, e)
 
@@ -231,6 +236,7 @@ def get_open_files_context(editor_plugin, current_filename=""):
 # ---------------------------------------------------------------------------
 # Project context — file tree and project root
 # ---------------------------------------------------------------------------
+
 
 def get_project_context(projects_plugin):
     """Get the active project's root path and file tree.
@@ -272,8 +278,7 @@ def get_project_context(projects_plugin):
     }
 
 
-def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH,
-                     max_entries=MAX_TREE_ENTRIES):
+def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH, max_entries=MAX_TREE_ENTRIES):
     """Build an indented file tree listing of a directory.
 
     Produces output like:
@@ -317,9 +322,11 @@ def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH,
             full = os.path.join(path, entry)
             if os.path.isdir(full):
                 # Skip non-source directories (hidden, build artifacts, etc.)
-                if (entry in SKIP_DIRS
-                        or entry.startswith(".")
-                        or entry.endswith(".egg-info")):
+                if (
+                    entry in SKIP_DIRS
+                    or entry.startswith(".")
+                    or entry.endswith(".egg-info")
+                ):
                     continue
                 dirs.append(entry)
             else:
@@ -348,8 +355,119 @@ def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH,
 # System prompt context builders
 # ---------------------------------------------------------------------------
 
-def build_system_context_block(context, open_files=None, project=None,
-                               console=None):
+
+def _project_overview_block(project):
+    """Render the project name, root and file tree, if a tree is known.
+
+    Parameters
+    ----------
+    project : dict
+        Dict from ``get_project_context()``.
+
+    Returns
+    -------
+    str or None
+        The delimited project block, or None when there is no file tree.
+    """
+    project_name = project.get("project_name", "")
+    project_path = project.get("project_path", "")
+    file_tree = project.get("file_tree", "")
+    # Without a tree the name and root alone add little, so skip the block.
+    if not file_tree:
+        return None
+    return (
+        f"[Project: {project_name}]\n"
+        f"Root: {project_path}\n"
+        f"--- project structure ---\n"
+        f"{file_tree}\n"
+        f"--- end project structure ---"
+    )
+
+
+def _active_file_blocks(context):
+    """Render the active file's content and, if any, the selected text.
+
+    Parameters
+    ----------
+    context : dict
+        Dict from ``get_editor_context()``.
+
+    Returns
+    -------
+    list of str
+        The file block, followed by the selection block when text is
+        selected.
+    """
+    blocks = []
+    basename = context.get("basename", "")
+    language = context.get("language", "")
+    cursor_line = context.get("cursor_line", 0)
+    full_content = context.get("full_content", "")
+    selection = context.get("selection", "")
+
+    # Header: file identity and cursor position (1-based for readability)
+    header = (
+        f"[Current File: {basename} ({language}), " f"cursor at line {cursor_line + 1}]"
+    )
+
+    # Truncate file content if it exceeds the character budget
+    truncated_content = truncate_file_content(full_content)
+
+    blocks.append(
+        f"{header}\n"
+        f"--- file content ---\n"
+        f"{truncated_content}\n"
+        f"--- end file content ---"
+    )
+
+    # If user has text selected, highlight it separately so the LLM
+    # knows what the user is focused on
+    if selection:
+        blocks.append(
+            f"--- selected text ---\n" f"{selection}\n" f"--- end selected text ---"
+        )
+    return blocks
+
+
+def _open_files_block(open_files):
+    """Render summaries of the other open files within the total budget.
+
+    Parameters
+    ----------
+    open_files : list of dict
+        Dicts from ``get_open_files_context()``.
+
+    Returns
+    -------
+    str or None
+        The delimited summaries block, or None when no summary fits.
+    """
+    total_chars = 0
+    file_summaries = []
+    for f in open_files:
+        summary = f.get("summary", "")
+        # Stop if adding this file would exceed the total budget
+        if total_chars + len(summary) > MAX_TOTAL_OTHER_FILES_CHARS:
+            break
+        total_chars += len(summary)
+        basename = f.get("basename", "")
+        language = f.get("language", "")
+        total_lines = f.get("total_lines", 0)
+        file_summaries.append(
+            f"[Open File: {basename} ({language}, " f"{total_lines} lines)]\n{summary}"
+        )
+
+    # Emit the block only when at least one summary fitted.
+    if not file_summaries:
+        return None
+    return (
+        "--- other open files ---\n"
+        + "\n\n".join(file_summaries)
+        + "\n--- end other open files ---"
+    )
+
+
+def build_system_context_block(context, open_files=None, project=None, console=None):
     """Build the full context block for the chat system prompt.
 
     Assembles context from editor, project, and cached runtime sources:
@@ -377,50 +495,13 @@ def build_system_context_block(context, open_files=None, project=None,
     # Placed first so the LLM understands the project structure before
     # seeing individual file contents.
     if project:
-        project_name = project.get("project_name", "")
-        project_path = project.get("project_path", "")
-        file_tree = project.get("file_tree", "")
-        if file_tree:
-            parts.append(
-                f"[Project: {project_name}]\n"
-                f"Root: {project_path}\n"
-                f"--- project structure ---\n"
-                f"{file_tree}\n"
-                f"--- end project structure ---"
-            )
+        overview = _project_overview_block(project)
+        if overview:
+            parts.append(overview)
 
     # --- Section 2: Active file (full content) ---
     if context:
-        basename = context.get("basename", "")
-        language = context.get("language", "")
-        cursor_line = context.get("cursor_line", 0)
-        full_content = context.get("full_content", "")
-        selection = context.get("selection", "")
-
-        # Header: file identity and cursor position (1-based for readability)
-        header = (
-            f"[Current File: {basename} ({language}), "
-            f"cursor at line {cursor_line + 1}]"
-        )
-
-        # Truncate file content if it exceeds the character budget
-        truncated_content = truncate_file_content(full_content)
-
-        parts.append(
-            f"{header}\n"
-            f"--- file content ---\n"
-            f"{truncated_content}\n"
-            f"--- end file content ---"
-        )
-
-        # If user has text selected, highlight it separately so the LLM
-        # knows what the user is focused on
-        if selection:
-            parts.append(
-                f"--- selected text ---\n"
-                f"{selection}\n"
-                f"--- end selected text ---"
-            )
+        parts.extend(_active_file_blocks(context))
 
     # --- Section 3: Cached runtime context ---
     # Runtime context is built by the runtime-context service and already
@@ -432,29 +513,11 @@ def build_system_context_block(context, open_files=None, project=None,
     # Include summaries of non-active files so the LLM knows about
     # related code the user has open. Budget-limited to avoid bloat.
     if open_files:
-        total_chars = 0
-        file_summaries = []
-        for f in open_files:
-            summary = f.get("summary", "")
-            # Stop if adding this file would exceed the total budget
-            if total_chars + len(summary) > MAX_TOTAL_OTHER_FILES_CHARS:
-                break
-            total_chars += len(summary)
-            basename = f.get("basename", "")
-            language = f.get("language", "")
-            total_lines = f.get("total_lines", 0)
-            file_summaries.append(
-                f"[Open File: {basename} ({language}, "
-                f"{total_lines} lines)]\n{summary}"
-            )
+        summaries = _open_files_block(open_files)
+        if summaries:
+            parts.append(summaries)
 
-        if file_summaries:
-            parts.append(
-                "--- other open files ---\n"
-                + "\n\n".join(file_summaries)
-                + "\n--- end other open files ---"
-            )
-
+    # Sections are separated by a blank line.
     return "\n\n".join(parts)
 
 

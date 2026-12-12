@@ -74,9 +74,7 @@ MIN_PROMPT_CHARS = 10
 DEFAULT_DEBOUNCE_MS = 100
 DEFAULT_CACHE_SIZE = 64
 
-MIDDLE_OF_LINE_ALLOWED_SUFFIX_RE = re.compile(
-    r"^\s*[\)\}\]\"'`]*\s*[:{;,]?\s*$"
-)
+MIDDLE_OF_LINE_ALLOWED_SUFFIX_RE = re.compile(r"^\s*[\)\}\]\"'`]*\s*[:{;,]?\s*$")
 PYTHON_BLOCK_START_RE = re.compile(
     r"^\s*(?:async\s+def|def|class|if|elif|else|for|while|with|try|except|finally|match|case)\b.*:\s*$"
 )
@@ -244,17 +242,22 @@ class _CompletionCandidateStore:
     """Remember alternative candidates for one completion target."""
 
     def __init__(self):
+        """Start with no remembered candidates."""
+        # Cycle key to its best candidates, as ``{"text", "score"}`` dicts.
         self._entries = {}
 
     def remember(self, key, text, score):
         """Store one unique candidate text for a cycle key."""
+        # Nothing to remember without a key or a text.
         if key is None or not text:
             return
 
+        # Each text is kept once.
         candidates = list(self._entries.get(key, []))
         if any(candidate["text"] == text for candidate in candidates):
             return
 
+        # Keep the four best, highest score first and shorter on ties.
         candidates.append({"text": text, "score": int(score)})
         candidates.sort(key=lambda item: (-item["score"], len(item["text"])))
         self._entries[key] = candidates[:4]
@@ -265,10 +268,12 @@ class _CompletionCandidateStore:
 
     def next_after(self, key, current_text):
         """Return the next remembered candidate after the current one."""
+        # Cycling needs at least two candidates.
         candidates = self.texts(key)
         if len(candidates) < 2:
             return ""
 
+        # Wrap around after the last; an unknown current text starts over.
         try:
             index = candidates.index(current_text)
         except ValueError:
@@ -289,6 +294,7 @@ class _LatestOnlyCompletionQueue:
     """
 
     def __init__(self):
+        """Start with all three slots empty."""
         self._debounced = None
         self._queued = None
         self._active_req_id = None
@@ -338,6 +344,8 @@ class _LatestOnlyCompletionQueue:
             List of request ids that should be answered immediately.
         """
         dropped_ids = []
+        # Empty both waiting slots; with ``automatic_only`` a manual request
+        # keeps its slot.
         for attribute in ("_debounced", "_queued"):
             request = getattr(self, attribute)
             if request is not None and not (automatic_only and request.manual):
@@ -352,6 +360,14 @@ class _CompletionCache:
     _MISSING = object()
 
     def __init__(self, max_entries=DEFAULT_CACHE_SIZE):
+        """Create an empty cache.
+
+        Parameters
+        ----------
+        max_entries : int
+            How many results to keep; at least one.
+        """
+        # Insertion order is the use order: the oldest entry comes first.
         self._max_entries = max(1, int(max_entries))
         self._entries = OrderedDict()
 
@@ -360,6 +376,7 @@ class _CompletionCache:
         if key not in self._entries:
             return self._MISSING
 
+        # Move the entry to the end: it is now the most recently used.
         value = self._entries.pop(key)
         self._entries[key] = value
         return value
@@ -369,6 +386,7 @@ class _CompletionCache:
         if key in self._entries:
             self._entries.pop(key)
 
+        # Store as the newest entry and evict the oldest beyond the limit.
         self._entries[key] = value
         while len(self._entries) > self._max_entries:
             self._entries.popitem(last=False)
@@ -378,6 +396,13 @@ class _CompletionCache:
         self._entries.clear()
 
     def __len__(self):
+        """Return the number of cached results.
+
+        Returns
+        -------
+        int
+            The number of entries.
+        """
         return len(self._entries)
 
 
@@ -386,6 +411,8 @@ def _build_completion_backend_cache_id(provider_kind, endpoint, profile_id=""):
     normalized_kind = str(provider_kind or PROVIDER_KIND_OLLAMA).strip()
     normalized_endpoint = str(endpoint or "").strip()
     normalized_profile_id = str(profile_id or "").strip()
+    # A compatible profile is known by its id (its URL may change); without
+    # an id, and for Ollama, the endpoint identifies the backend.
     if normalized_kind == PROVIDER_KIND_OPENAI_COMPATIBLE:
         return (
             f"{normalized_kind}:{normalized_profile_id}"
@@ -414,10 +441,7 @@ def _summarize_target_for_log(target):
         f":offset={target.offset}"
         f":word={target.current_word!r}"
     )
-    if (
-        target.insert_offset is not None
-        and target.insert_offset != target.offset
-    ):
+    if target.insert_offset is not None and target.insert_offset != target.offset:
         summary += (
             f":insert=L{(target.insert_line or 0) + 1}"
             f":C{(target.insert_column or 0) + 1}"
@@ -435,7 +459,12 @@ def ghost_free_position(offset, ghost_start, ghost_end):
     Offsets after the ghost shift back by its length; offsets inside it
     collapse to the ghost start. Returns ``(offset, adjusted)``.
     """
-    if ghost_start is None or ghost_end is None or ghost_start < 0 or ghost_end <= ghost_start:
+    if (
+        ghost_start is None
+        or ghost_end is None
+        or ghost_start < 0
+        or ghost_end <= ghost_start
+    ):
         return offset, False
     if offset >= ghost_end:
         return offset - (ghost_end - ghost_start), True
@@ -518,13 +547,35 @@ def resolve_completion_backend_settings(
     openai_compatible_base_url="",
     openai_compatible_api_key="",
 ):
-    """Resolve the active completion backend from plugin config values."""
-    normalized_ollama_host = (
-        str(ollama_host or "").strip() or DEFAULT_OLLAMA_HOST
-    )
+    """Resolve the active completion backend from plugin config values.
+
+    Completions follow the chat provider: an OpenAI-compatible chat provider
+    with a usable profile completes through that endpoint; anything else
+    (or a compatible provider without a usable profile) uses Ollama.
+
+    Parameters
+    ----------
+    chat_provider : str
+        The chosen chat provider kind.
+    chat_provider_profile_id : str
+        The chosen compatible profile, if any.
+    provider_profiles : str or list
+        The stored profiles (JSON text or a list).
+    ollama_host : str
+        Ollama URL.
+    openai_compatible_base_url, openai_compatible_api_key : str
+        The single-endpoint settings, folded into the profiles.
+
+    Returns
+    -------
+    dict
+        ``provider_kind``, ``provider_label``, ``profile_id``, ``endpoint``,
+        ``api_key`` and the ``cache_id`` that keys cached completions.
+    """
+    # Normalize the inputs: empty values mean the Ollama defaults.
+    normalized_ollama_host = str(ollama_host or "").strip() or DEFAULT_OLLAMA_HOST
     normalized_provider = (
-        str(chat_provider or PROVIDER_KIND_OLLAMA).strip()
-        or PROVIDER_KIND_OLLAMA
+        str(chat_provider or PROVIDER_KIND_OLLAMA).strip() or PROVIDER_KIND_OLLAMA
     )
     normalized_profile_id = str(chat_provider_profile_id or "").strip()
     profiles = normalize_provider_profiles(
@@ -533,31 +584,11 @@ def resolve_completion_backend_settings(
         legacy_api_key=openai_compatible_api_key,
     )
 
+    # A compatible chat provider completes through its profile when one is
+    # usable.
     if normalized_provider == PROVIDER_KIND_OPENAI_COMPATIBLE:
-        preferred = resolve_preferred_profile(profiles, normalized_profile_id)
-        endpoint = str(preferred.get("base_url", "") or "").strip()
-        if endpoint:
-            profile_id = str(preferred.get("profile_id", "") or "").strip()
-            settings = {
-                "provider_kind": PROVIDER_KIND_OPENAI_COMPATIBLE,
-                "provider_label": str(
-                    preferred.get("label", "") or "OpenAI-compatible"
-                ),
-                "profile_id": profile_id,
-                "endpoint": endpoint,
-                "api_key": str(preferred.get("api_key", "") or ""),
-                "cache_id": _build_completion_backend_cache_id(
-                    PROVIDER_KIND_OPENAI_COMPATIBLE,
-                    endpoint,
-                    profile_id=profile_id,
-                ),
-            }
-            logger.info(
-                "Resolved AI completion backend: provider=%s profile_id=%s endpoint=%s",
-                settings["provider_kind"],
-                profile_id or "-",
-                settings["endpoint"],
-            )
+        settings = _compatible_backend_settings(profiles, normalized_profile_id)
+        if settings is not None:
             return settings
 
         logger.info(
@@ -565,15 +596,73 @@ def resolve_completion_backend_settings(
             "OpenAI-compatible profile is configured"
         )
 
+    # Otherwise Ollama.
+    return _ollama_backend_settings(normalized_ollama_host)
+
+
+def _compatible_backend_settings(profiles, profile_id):
+    """Return the backend settings of the preferred compatible profile.
+
+    Parameters
+    ----------
+    profiles : list of dict
+        Normalized provider profiles.
+    profile_id : str
+        The chosen profile id, possibly empty.
+
+    Returns
+    -------
+    dict or None
+        The settings, or None when no enabled profile has an endpoint.
+    """
+    preferred = resolve_preferred_profile(profiles, profile_id)
+    endpoint = str(preferred.get("base_url", "") or "").strip()
+    if not endpoint:
+        return None
+    profile_id = str(preferred.get("profile_id", "") or "").strip()
+    settings = {
+        "provider_kind": PROVIDER_KIND_OPENAI_COMPATIBLE,
+        "provider_label": str(preferred.get("label", "") or "OpenAI-compatible"),
+        "profile_id": profile_id,
+        "endpoint": endpoint,
+        "api_key": str(preferred.get("api_key", "") or ""),
+        "cache_id": _build_completion_backend_cache_id(
+            PROVIDER_KIND_OPENAI_COMPATIBLE,
+            endpoint,
+            profile_id=profile_id,
+        ),
+    }
+    logger.info(
+        "Resolved AI completion backend: provider=%s profile_id=%s endpoint=%s",
+        settings["provider_kind"],
+        profile_id or "-",
+        settings["endpoint"],
+    )
+    return settings
+
+
+def _ollama_backend_settings(ollama_host):
+    """Return the backend settings for completions through Ollama.
+
+    Parameters
+    ----------
+    ollama_host : str
+        Normalized Ollama URL.
+
+    Returns
+    -------
+    dict
+        The settings, with no profile and no API key.
+    """
     settings = {
         "provider_kind": PROVIDER_KIND_OLLAMA,
         "provider_label": "Ollama",
         "profile_id": "",
-        "endpoint": normalized_ollama_host,
+        "endpoint": ollama_host,
         "api_key": "",
         "cache_id": _build_completion_backend_cache_id(
             PROVIDER_KIND_OLLAMA,
-            normalized_ollama_host,
+            ollama_host,
         ),
     }
     logger.info(
@@ -605,11 +694,40 @@ def _clean_completion(raw_text, prefix, suffix=""):
     Returns:
         Clean completion text ready for ghost text display, or "".
     """
+    # Nothing to clean.
     if not raw_text:
         return ""
 
     text = str(raw_text or "")
 
+    # The cleaning steps, in order; each works on the previous one's output.
+    text = _strip_leaked_chat_markers(text)
+    text = _strip_code_fences(text)
+    text = _strip_prefix_echo(text, prefix)
+    text = _truncate_at_suffix_echo(text, suffix)
+    text = _truncate_at_prefix_repeat(text, prefix)
+    cleaned = _trim_blank_lines_and_trailing_spaces(text)
+
+    # A completion that is only the start of the code below the cursor
+    # adds nothing.
+    if suffix and cleaned and suffix.startswith(cleaned):
+        return ""
+    return cleaned
+
+
+def _strip_leaked_chat_markers(text):
+    """Cut the completion at the first leaked chat-template marker.
+
+    Parameters
+    ----------
+    text : str
+        Raw completion.
+
+    Returns
+    -------
+    str
+        The text before the first marker found after position 0.
+    """
     # --- Step 0: Strip leaked chat-template echoes early ---
     # Some local chat-style fallback outputs append the prompt/template
     # markers after valid code, e.g.:
@@ -634,7 +752,22 @@ def _clean_completion(raw_text, prefix, suffix=""):
     ]
     if leak_positions:
         text = text[: min(leak_positions)]
+    return text
 
+
+def _strip_code_fences(text):
+    """Remove markdown code fences around or inside the completion.
+
+    Parameters
+    ----------
+    text : str
+        Completion text.
+
+    Returns
+    -------
+    str
+        The text without any triple-backtick fence.
+    """
     # --- Step 1: Strip markdown code fences ---
     # Pattern A: Full wrapping (```python\n...\n```)
     fence_match = re.match(r"^```\w*\n(.*?)```\s*$", text, re.DOTALL)
@@ -649,13 +782,30 @@ def _clean_completion(raw_text, prefix, suffix=""):
     # Remove any remaining ``` markers anywhere in the text.
     # These can appear when the model inserts fences mid-output.
     text = re.sub(r"```\w*\n?", "", text)
+    return text
 
+
+def _strip_prefix_echo(text, prefix):
+    """Remove the code before the cursor when the model repeats it.
+
+    Parameters
+    ----------
+    text : str
+        Completion text.
+    prefix : str
+        The code before the cursor.
+
+    Returns
+    -------
+    str
+        The text without a leading copy of the prefix or of its last lines.
+    """
     # --- Step 2: Strip prefix echo ---
     # Many models repeat the entire prompt or a suffix of it.
 
     # Case A: Full prefix echo (most common with non-FIM models)
     if text.startswith(prefix):
-        text = text[len(prefix):]
+        text = text[len(prefix) :]
     else:
         # Case B: Partial echo — model repeats the last N lines of prefix.
         # Try progressively shorter suffixes of the prefix to find the overlap.
@@ -663,9 +813,26 @@ def _clean_completion(raw_text, prefix, suffix=""):
         for start_idx in range(len(prefix_lines)):
             partial_prefix = "\n".join(prefix_lines[start_idx:])
             if partial_prefix and text.startswith(partial_prefix):
-                text = text[len(partial_prefix):]
+                text = text[len(partial_prefix) :]
                 break
+    return text
 
+
+def _truncate_at_suffix_echo(text, suffix):
+    """Cut the completion where it starts repeating the code below the cursor.
+
+    Parameters
+    ----------
+    text : str
+        Completion text.
+    suffix : str
+        The code after the cursor.
+
+    Returns
+    -------
+    str
+        The lines before the first copy of the suffix's first line.
+    """
     # --- Step 3: Detect and remove suffix repetition ---
     # A very common problem: the model generates text that matches code
     # already present below the cursor (the suffix). For example, if the
@@ -687,6 +854,7 @@ def _clean_completion(raw_text, prefix, suffix=""):
                     first_suffix_line = sl.strip()
                     break
 
+            # Very short lines (a bracket, "else:") match too easily.
             if first_suffix_line and len(first_suffix_line) > 3:
                 for i, line in enumerate(text_lines):
                     if line.strip() == first_suffix_line:
@@ -695,7 +863,24 @@ def _clean_completion(raw_text, prefix, suffix=""):
                         # is suffix echo — return empty.
                         text = "\n".join(text_lines[:i])
                         break
+    return text
 
+
+def _truncate_at_prefix_repeat(text, prefix):
+    """Cut the completion where it starts repeating the file from the top.
+
+    Parameters
+    ----------
+    text : str
+        Completion text.
+    prefix : str
+        The code before the cursor.
+
+    Returns
+    -------
+    str
+        The lines before the first later copy of the prefix's first line.
+    """
     # --- Step 4: Detect and remove prefix content repetition ---
     # Some models output the continuation AND then repeat the whole file.
     # Detect this by checking if the text contains content that already
@@ -712,7 +897,22 @@ def _clean_completion(raw_text, prefix, suffix=""):
                     # Found the start of a repetition — truncate here
                     text = "\n".join(text_lines[:i])
                     break
+    return text
 
+
+def _trim_blank_lines_and_trailing_spaces(text):
+    """Drop blank lines at both ends and spaces at the end of every line.
+
+    Parameters
+    ----------
+    text : str
+        Completion text.
+
+    Returns
+    -------
+    str
+        The trimmed text; the first line keeps its indentation.
+    """
     # --- Step 5: Clean up whitespace ---
     # Remove leading blank lines but preserve indentation on the first
     # non-blank line (important for code blocks inside functions)
@@ -727,10 +927,7 @@ def _clean_completion(raw_text, prefix, suffix=""):
     # a ghost suggestion and often creates ugly visual padding.
     lines = [line.rstrip() for line in lines]
 
-    cleaned = "\n".join(lines).rstrip()
-    if suffix and cleaned and suffix.startswith(cleaned):
-        return ""
-    return cleaned
+    return "\n".join(lines).rstrip()
 
 
 _GENERIC_COMPLETION_MODEL_NAMES = {
@@ -909,7 +1106,7 @@ def _strip_current_line_prefix_replay(completion_text, prefix):
 
     overlap = current_line
     if text.startswith(overlap):
-        return text[len(overlap):].lstrip()
+        return text[len(overlap) :].lstrip()
 
     stripped_overlap = current_line.lstrip()
     if (
@@ -917,7 +1114,7 @@ def _strip_current_line_prefix_replay(completion_text, prefix):
         and stripped_overlap != overlap
         and text.startswith(stripped_overlap)
     ):
-        return text[len(stripped_overlap):].lstrip()
+        return text[len(stripped_overlap) :].lstrip()
 
     return text
 
@@ -944,6 +1141,7 @@ def _strip_recent_prefix_replay(completion_text, prefix):
         return text
 
     def _normalize_line(line):
+        """Return the line without its line ending and trailing spaces."""
         return str(line or "").rstrip()
 
     normalized_completion = [_normalize_line(line) for line in completion_lines]
@@ -951,8 +1149,11 @@ def _strip_recent_prefix_replay(completion_text, prefix):
     max_shared = min(len(normalized_completion), len(normalized_prefix), 32)
 
     def _significant_count(lines):
+        """Return how many of ``lines`` are not blank."""
         return sum(1 for line in lines if line.strip())
 
+    # Find the longest block (up to 32 lines) that the completion starts
+    # with and the prefix ends with.
     best_shared = 0
     for shared in range(max_shared, 0, -1):
         completion_head = normalized_completion[:shared]
@@ -964,10 +1165,13 @@ def _strip_recent_prefix_replay(completion_text, prefix):
         if not significant_head:
             continue
 
+        # Two or more repeated non-blank lines are a replay.
         if len(significant_head) >= 2:
             best_shared = shared
             break
 
+        # A single repeated line counts only when it is long and the
+        # completion goes on after it.
         repeated_line = significant_head[0].strip()
         remainder_significant = _significant_count(normalized_completion[shared:])
         if len(repeated_line) >= 20 and remainder_significant >= 1:
@@ -1052,6 +1256,7 @@ def _finalize_completion_text(completion_text, suffix, prefix=""):
 # CompletionWorker — runs on a background QThread
 # ---------------------------------------------------------------------------
 
+
 class CompletionWorker(QObject):
     """Background worker that calls OllamaClient.generate_completion().
 
@@ -1079,9 +1284,18 @@ class CompletionWorker(QObject):
     sig_error = Signal(int, str)
 
     def __init__(self, backend_settings=None):
+        """Create the worker and move it to its own thread.
+
+        Parameters
+        ----------
+        backend_settings : dict, optional
+            ``provider_kind``, ``endpoint`` and ``api_key`` of the backend;
+            local Ollama when not given.
+        """
         super().__init__()
         self._backend_settings = dict(
-            backend_settings or {
+            backend_settings
+            or {
                 "provider_kind": PROVIDER_KIND_OLLAMA,
                 "endpoint": DEFAULT_OLLAMA_HOST,
                 "api_key": "",
@@ -1097,9 +1311,7 @@ class CompletionWorker(QObject):
 
         # Connect input signal to the processing slot
         self.sig_perform_completion.connect(self._handle_completion)
-        self.sig_update_backend_settings.connect(
-            self._handle_update_backend_settings
-        )
+        self.sig_update_backend_settings.connect(self._handle_update_backend_settings)
         self.sig_warm_up.connect(self._handle_warm_up)
 
     # --- Thread lifecycle ---
@@ -1147,22 +1359,10 @@ class CompletionWorker(QObject):
             options: Model parameters (temperature, num_predict, etc.).
         """
         try:
-            client_options = dict(options or {})
-            single_line = bool(client_options.pop("_single_line", False))
-            provider_kind = str(
-                client_options.pop("_provider_kind", PROVIDER_KIND_OLLAMA)
-            )
-            endpoint = str(
-                client_options.pop(
-                    "_provider_endpoint",
-                    self._backend_settings.get("endpoint", ""),
-                ) or ""
-            )
-            api_key = str(
-                client_options.pop(
-                    "_provider_api_key",
-                    self._backend_settings.get("api_key", ""),
-                ) or ""
+            # Separate the routing entries the provider packed into the
+            # options from the generation options the model gets.
+            client_options, single_line, provider_kind, endpoint, api_key = (
+                self._split_request_options(options)
             )
             logger.info(
                 "Completion worker starting req_id=%d provider=%s endpoint=%s "
@@ -1189,38 +1389,88 @@ class CompletionWorker(QObject):
                 single_line=single_line,
             )
 
-            # Clean the response: strip prefix echo, suffix echo, markdown
-            # fences, and repeated content. Pass the suffix so we can detect
-            # when the model just echoes the code below the cursor.
-            completion_text = _clean_completion(
-                raw_text or "", prefix, suffix
-            )
-            logger.info(
-                "Completion worker finished req_id=%d raw_chars=%d cleaned_chars=%d raw_preview=%r cleaned_preview=%r",
-                req_id,
-                len(raw_text or ""),
-                len(completion_text or ""),
-                _summarize_text_for_log(raw_text, max_chars=120),
-                _summarize_text_for_log(completion_text, max_chars=120),
-            )
-
-            if not completion_text:
-                # Empty completion — emit empty string so provider doesn't hang
-                logger.info(
-                    "Completion worker produced an empty completion for req_id=%d",
-                    req_id,
-                )
-                self.sig_completion_ready.emit(req_id, "", suffix)
-                return
-
-            # Emit the completion text + suffix for ghost text display.
-            # The suffix is passed through so the provider can do final
-            # validation if needed.
-            self.sig_completion_ready.emit(req_id, completion_text, suffix)
+            # Clean the answer and send it to the provider.
+            self._emit_cleaned_completion(req_id, raw_text, prefix, suffix)
 
         except Exception as e:
+            # Any failure is reported for this request; the worker goes on.
             logger.warning("Completion request %d failed: %s", req_id, e)
             self.sig_error.emit(req_id, str(e))
+
+    def _split_request_options(self, options):
+        """Take the routing entries out of one request's options.
+
+        The provider sends the backend and the line mode as private
+        ``_``-prefixed entries; they must not reach the model.
+
+        Parameters
+        ----------
+        options : dict or None
+            Options as sent by the provider.
+
+        Returns
+        -------
+        tuple
+            ``(client_options, single_line, provider_kind, endpoint,
+            api_key)``; endpoint and key default to the worker's settings.
+        """
+        client_options = dict(options or {})
+        single_line = bool(client_options.pop("_single_line", False))
+        provider_kind = str(client_options.pop("_provider_kind", PROVIDER_KIND_OLLAMA))
+        endpoint = str(
+            client_options.pop(
+                "_provider_endpoint",
+                self._backend_settings.get("endpoint", ""),
+            )
+            or ""
+        )
+        api_key = str(
+            client_options.pop(
+                "_provider_api_key",
+                self._backend_settings.get("api_key", ""),
+            )
+            or ""
+        )
+        return client_options, single_line, provider_kind, endpoint, api_key
+
+    def _emit_cleaned_completion(self, req_id, raw_text, prefix, suffix):
+        """Clean a raw model answer and emit it for ghost display.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id.
+        raw_text : str or None
+            The model's answer.
+        prefix, suffix : str
+            Code before and after the cursor.
+        """
+        # Clean the response: strip prefix echo, suffix echo, markdown
+        # fences, and repeated content. Pass the suffix so we can detect
+        # when the model just echoes the code below the cursor.
+        completion_text = _clean_completion(raw_text or "", prefix, suffix)
+        logger.info(
+            "Completion worker finished req_id=%d raw_chars=%d cleaned_chars=%d raw_preview=%r cleaned_preview=%r",
+            req_id,
+            len(raw_text or ""),
+            len(completion_text or ""),
+            _summarize_text_for_log(raw_text, max_chars=120),
+            _summarize_text_for_log(completion_text, max_chars=120),
+        )
+
+        if not completion_text:
+            # Empty completion — emit empty string so provider doesn't hang
+            logger.info(
+                "Completion worker produced an empty completion for req_id=%d",
+                req_id,
+            )
+            self.sig_completion_ready.emit(req_id, "", suffix)
+            return
+
+        # Emit the completion text + suffix for ghost text display.
+        # The suffix is passed through so the provider can do final
+        # validation if needed.
+        self.sig_completion_ready.emit(req_id, completion_text, suffix)
 
     def update_backend_settings(self, settings):
         """Update the completion backend settings from the main thread."""
@@ -1254,7 +1504,9 @@ class CompletionWorker(QObject):
             )
             elapsed = client.warm_up(model)
         except Exception as error:
-            logger.warning("AI completion model warm-up failed for %s: %s", model, error)
+            logger.warning(
+                "AI completion model warm-up failed for %s: %s", model, error
+            )
             self.sig_warm_up_done.emit(settings, False, str(error))
             return
         self.sig_warm_up_done.emit(settings, True, f"loaded in {elapsed:.1f}s")
@@ -1300,9 +1552,7 @@ class CompletionWorker(QObject):
                 api_key=api_key,
             )
         else:
-            self._client = OllamaClient(
-                host=endpoint or DEFAULT_OLLAMA_HOST
-            )
+            self._client = OllamaClient(host=endpoint or DEFAULT_OLLAMA_HOST)
         self._client_signature = signature
         logger.info(
             "Created AI completion client for provider=%s endpoint=%s",
@@ -1315,6 +1565,38 @@ class CompletionWorker(QObject):
 # ---------------------------------------------------------------------------
 # AIChatCompletionProvider — Spyder completion provider
 # ---------------------------------------------------------------------------
+
+
+# The status tooltip's counter for each reason an answer was filtered out.
+FILTER_REASON_METRICS = {
+    "duplicate": "filtered_duplicate",
+    "repetition": "filtered_repetition",
+    "overlap": "filtered_overlap",
+}
+
+
+def _completions_off_for(get_conf, manual):
+    """Return whether the settings now forbid answering a request.
+
+    Parameters
+    ----------
+    get_conf : callable
+        The provider's configuration reader.
+    manual : bool
+        Whether the user asked for this suggestion.
+
+    Returns
+    -------
+    bool
+        True when completions are off, or only manual ones are allowed and
+        this request is automatic.
+    """
+    return (
+        not get_conf("completions_enabled")
+        or get_conf("completion_manual_only", False)
+        and not manual
+    )
+
 
 class AIChatCompletionProvider(SpyderCompletionProvider):
     """SpyderCompletionProvider for AI inline ghost text completions.
@@ -1346,8 +1628,8 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
 
     # --- Provider identity ---
     COMPLETION_PROVIDER_NAME = COMPLETION_PROVIDER_NAME
-    DEFAULT_ORDER = 2       # After LSP (order=1), so LSP completions take priority
-    SLOW = True             # Hint to Spyder that this provider may have variable latency
+    DEFAULT_ORDER = 2  # After LSP (order=1), so LSP completions take priority
+    SLOW = True  # Hint to Spyder that this provider may have variable latency
 
     # --- Status bar ---
     # Shows "AI: model-name" / "AI: disabled" / "AI: offline" in Spyder's status bar
@@ -1361,6 +1643,15 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
     CONF_DEFAULTS = list(COMPLETION_PROVIDER_CONF_DEFAULTS)
 
     def __init__(self, parent, config):
+        """Set up tracking, timers, caches and the background worker.
+
+        Parameters
+        ----------
+        parent : QObject
+            Spyder's completion plugin.
+        config : dict
+            The provider's configuration, as Spyder passes it.
+        """
         super().__init__(parent, config)
 
         # --- File content tracking ---
@@ -1379,6 +1670,20 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._debounce_timer.setSingleShot(True)
         self._debounce_timer.timeout.connect(self._debounce_fire)
 
+        # Per-request bookkeeping, caches and ghost state.
+        self._init_request_tracking()
+        # Counters shown in the status tooltip.
+        self._metrics = self._new_metrics()
+        self._current_status_text = "AI: idle"
+
+        # --- Background worker ---
+        self._init_worker()
+
+        # --- State ---
+        self._started = False
+
+    def _init_request_tracking(self):
+        """Create the queues, caches and per-request maps of the provider."""
         # Keep only the freshest requests instead of letting stale work
         # pile up behind the worker thread.
         self._request_queue = _LatestOnlyCompletionQueue()
@@ -1390,15 +1695,31 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._req_related_terms = {}
         self._req_manual = {}
         self._req_revisions = {}
+        # Bumped when the backend changes, so answers from the old backend
+        # are recognized and dropped.
         self._backend_revision = 0
+        # Finished completions by cursor context, and every candidate seen
+        # at a spot (for cycling through alternatives).
         self._completion_cache = _CompletionCache()
         self._candidate_store = _CompletionCandidateStore()
         self._shown_candidates = {}
         # {filename: (ghost_start, ghost_end)} for ghosts currently in an
         # editor document, maintained from ghost lifecycle events.
         self._visible_ghosts = {}
+        # Spots where the person dismissed a suggestion on purpose.
         self._dismissed_targets = {}
-        self._metrics = {
+
+    @staticmethod
+    def _new_metrics():
+        """Return the completion counters, all at zero.
+
+        Returns
+        -------
+        dict
+            Counter name to count, for requests, cache use, acceptances,
+            dismissals, filters and errors.
+        """
+        return {
             "requests_received": 0,
             "skipped": 0,
             "debounced_dropped": 0,
@@ -1429,9 +1750,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             "errors": 0,
             "offline_errors": 0,
         }
-        self._current_status_text = "AI: idle"
 
-        # --- Background worker ---
+    def _init_worker(self):
+        """Create the background worker and the model warm-up state."""
         self._worker = CompletionWorker(
             backend_settings=self._resolve_completion_backend_settings()
         )
@@ -1458,9 +1779,6 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._warm_up_timer.setSingleShot(True)
         self._warm_up_timer.setInterval(250)
         self._warm_up_timer.timeout.connect(self._dispatch_model_warm_up)
-
-        # --- State ---
-        self._started = False
 
     # --- SpyderCompletionProvider required methods ---
 
@@ -1527,9 +1845,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._req_cache_keys.clear()
         self._req_cycle_keys.clear()
         self._req_related_terms.clear()
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+        self._drop_cached_completions()
         self._visible_ghosts.clear()
         self._dismissed_targets.clear()
         logger.info("AI completion provider shut down")
@@ -1550,56 +1866,15 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         """
         if req_type == CompletionRequestTypes.DOCUMENT_DID_OPEN:
             # Store the initial file content for later prefix/suffix extraction
-            filename = req.get("file", "")
-            text = req.get("text", "")
-            if filename:
-                self._document_states[filename] = _TrackedDocumentState(
-                    text=text,
-                    version=1,
-                )
-                self._dismissed_targets.pop(filename, None)
-                logger.debug(
-                    "DID_OPEN: tracked %s (version=%d, %d chars)",
-                    filename,
-                    1,
-                    len(text),
-                )
+            self._track_opened_document(req)
 
         elif req_type == CompletionRequestTypes.DOCUMENT_DID_CHANGE:
             # Update the stored file content with the latest version
-            filename = req.get("file", "")
-            text = req.get("text", "")
-            if filename:
-                previous = self._document_states.get(filename)
-                if previous is not None and previous.text == text:
-                    version = previous.version
-                    logger.info(
-                        "DID_CHANGE received unchanged text for %s; preserving version=%d",
-                        filename,
-                        version,
-                    )
-                else:
-                    version = 1 if previous is None else previous.version + 1
-                self._document_states[filename] = _TrackedDocumentState(
-                    text=text,
-                    version=version,
-                )
-                self._dismissed_targets.pop(filename, None)
-                logger.debug(
-                    "DID_CHANGE: tracked %s (version=%d, %d chars)",
-                    filename,
-                    version,
-                    len(text),
-                )
+            self._track_changed_document(req)
 
         elif req_type == CompletionRequestTypes.DOCUMENT_DID_CLOSE:
-            filename = req.get("file", "")
-            if filename:
-                self._document_states.pop(filename, None)
-                self._latest_target_by_filename.pop(filename, None)
-                self._shown_candidates.pop(filename, None)
-                self._visible_ghosts.pop(filename, None)
-                self._dismissed_targets.pop(filename, None)
+            # Forget everything kept for a closed file.
+            self._forget_closed_document(req)
 
         elif req_type == CompletionRequestTypes.DOCUMENT_COMPLETION:
             # Completion request — debounce to avoid spamming the model
@@ -1613,6 +1888,81 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 req.get("current_word", ""),
             )
             self._handle_completion_request(req, req_id)
+
+    def _track_opened_document(self, req):
+        """Start tracking the text of a newly opened file.
+
+        Parameters
+        ----------
+        req : dict
+            The DID_OPEN request with ``file`` and ``text``.
+        """
+        filename = req.get("file", "")
+        text = req.get("text", "")
+        if filename:
+            self._document_states[filename] = _TrackedDocumentState(
+                text=text,
+                version=1,
+            )
+            # A new text makes earlier dismissals meaningless.
+            self._dismissed_targets.pop(filename, None)
+            logger.debug(
+                "DID_OPEN: tracked %s (version=%d, %d chars)",
+                filename,
+                1,
+                len(text),
+            )
+
+    def _track_changed_document(self, req):
+        """Store the new text of a changed file and bump its version.
+
+        Parameters
+        ----------
+        req : dict
+            The DID_CHANGE request with ``file`` and ``text``.
+        """
+        filename = req.get("file", "")
+        text = req.get("text", "")
+        if filename:
+            # The same text again keeps its version, so requests made for
+            # it stay valid; a new text gets the next version.
+            previous = self._document_states.get(filename)
+            if previous is not None and previous.text == text:
+                version = previous.version
+                logger.info(
+                    "DID_CHANGE received unchanged text for %s; preserving version=%d",
+                    filename,
+                    version,
+                )
+            else:
+                version = 1 if previous is None else previous.version + 1
+            self._document_states[filename] = _TrackedDocumentState(
+                text=text,
+                version=version,
+            )
+            self._dismissed_targets.pop(filename, None)
+            logger.debug(
+                "DID_CHANGE: tracked %s (version=%d, %d chars)",
+                filename,
+                version,
+                len(text),
+            )
+
+    def _forget_closed_document(self, req):
+        """Drop the text, targets and ghost state of a closed file.
+
+        Parameters
+        ----------
+        req : dict
+            The DID_CLOSE request with ``file``.
+        """
+        filename = req.get("file", "")
+        if filename:
+            self._document_states.pop(filename, None)
+            self._latest_target_by_filename.pop(filename, None)
+            self._shown_candidates.pop(filename, None)
+            self._visible_ghosts.pop(filename, None)
+            self._dismissed_targets.pop(filename, None)
 
     def start_completion_services_for_language(self, language):
         """Return True for all languages — AI completions are language-agnostic."""
@@ -1648,6 +1998,37 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             _summarize_target_for_log(target),
         )
 
+        # Requests the settings rule out are answered empty at once.
+        if self._drop_unwanted_automatic_request(req_id):
+            return
+
+        # A repeated request at a visible suggestion shows the next
+        # remembered candidate instead of asking the model.
+        if self._try_cycle_visible_candidate(target, req_id):
+            return
+
+        # A request at the spot of a visible suggestion asks for a
+        # different one.
+        alternative = self._should_request_alternative(target)
+        if alternative:
+            self._increment_metric("alternatives_requested")
+
+        # Wait for typing to pause before the request goes out.
+        self._queue_debounced_request(req, req_id, target, alternative)
+
+    def _drop_unwanted_automatic_request(self, req_id):
+        """Answer an automatic request empty when the settings rule it out.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id.
+
+        Returns
+        -------
+        bool
+            True when the request was dropped.
+        """
         # Spyder asks for completions as the user types. In manual-only
         # mode that is not a request from the user, and it has to be
         # dropped here as well as in the ghost manager: this path reaches
@@ -1661,7 +2042,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 req_id,
             )
             self._emit_empty_response(req_id)
-            return
+            return True
 
         # Check if completions are enabled
         if not self.get_conf("completions_enabled"):
@@ -1670,15 +2051,23 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 req_id,
             )
             self._emit_empty_response(req_id)
-            return
+            return True
+        return False
 
-        if self._try_cycle_visible_candidate(target, req_id):
-            return
+    def _queue_debounced_request(self, req, req_id, target, alternative):
+        """Hold a request until typing pauses, replacing any older one.
 
-        alternative = self._should_request_alternative(target)
-        if alternative:
-            self._increment_metric("alternatives_requested")
-
+        Parameters
+        ----------
+        req : dict
+            The DOCUMENT_COMPLETION request.
+        req_id : int
+            Request id.
+        target : _CompletionTarget
+            Where the completion is for.
+        alternative : bool
+            Whether a different suggestion than the visible one is wanted.
+        """
         # Replace any previous debounced request and answer it immediately.
         dropped = self._request_queue.replace_debounced(
             _QueuedCompletionRequest(
@@ -1707,7 +2096,17 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         )
 
     def request_manual_completion(self, req, req_id):
-        """Dispatch one explicit user-triggered completion without debounce."""
+        """Dispatch one explicit user-triggered completion without debounce.
+
+        Parameters
+        ----------
+        req : dict
+            A DOCUMENT_COMPLETION-like request; ``_ai_request_origin`` says
+            whether the person asked (``manual``) or a timer did.
+        req_id : int
+            Request id.
+        """
+        # A request without a file cannot be placed.
         self._increment_metric("requests_received")
         target = self._build_completion_target(req)
         if target is None:
@@ -1725,14 +2124,10 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             _summarize_target_for_log(target),
         )
 
-        if self._is_target_dismissed(target):
-            self._dismissed_targets.pop(target.filename, None)
-            logger.info(
-                "Manual AI completion req_id=%d cleared explicit dismissal for %s so the same target can be shown again",
-                req_id,
-                target.filename,
-            )
+        # Asking again where a suggestion was dismissed lifts the dismissal.
+        self._lift_dismissal_for_manual(target, req_id)
 
+        # Completions switched off: answer empty.
         if not self.get_conf("completions_enabled"):
             logger.info(
                 "Manual AI completion req_id=%d dropped because completions are disabled",
@@ -1741,11 +2136,14 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             self._emit_empty_response(req_id)
             return
 
+        # Timer-driven requests from the ghost manager also come here; in
+        # manual-only mode only the person's own requests go through.
         manual = req.get("_ai_request_origin", "manual") == "manual"
         if self.get_conf("completion_manual_only", False) and not manual:
             self._emit_empty_response(req_id)
             return
 
+        # Cycle through remembered candidates at a visible suggestion.
         if self._try_cycle_visible_candidate(target, req_id):
             return
 
@@ -1761,6 +2159,41 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             manual=manual,
         )
 
+        # The explicit request replaces anything still waiting.
+        self._clear_pending_for_manual(req_id)
+
+        # One request runs at a time: wait behind the active one, or go now.
+        if self._queue_manual_behind_active(request, req_id):
+            return
+
+        self._dispatch_request(request)
+
+    def _lift_dismissal_for_manual(self, target, req_id):
+        """Forget an explicit dismissal at the target of a manual request.
+
+        Parameters
+        ----------
+        target : _CompletionTarget
+            Where the manual request is for.
+        req_id : int
+            Request id (for the log).
+        """
+        if self._is_target_dismissed(target):
+            self._dismissed_targets.pop(target.filename, None)
+            logger.info(
+                "Manual AI completion req_id=%d cleared explicit dismissal for %s so the same target can be shown again",
+                req_id,
+                target.filename,
+            )
+
+    def _clear_pending_for_manual(self, req_id):
+        """Drop debounced and queued requests in favour of a manual one.
+
+        Parameters
+        ----------
+        req_id : int
+            Id of the manual request, which is never dropped itself.
+        """
         self._debounce_timer.stop()
         for dropped_req_id in self._request_queue.clear_pending():
             if dropped_req_id != req_id:
@@ -1772,25 +2205,40 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 )
                 self._emit_empty_response(dropped_req_id)
 
-        if self._request_queue.active_req_id is not None:
-            dropped = self._request_queue.replace_queued(request)
-            if dropped is not None and dropped.req_id != req_id:
-                self._increment_metric("queued_dropped")
-                logger.info(
-                    "Manual AI completion req_id=%d replaced queued req_id=%d while active req_id=%s was still running",
-                    req_id,
-                    dropped.req_id,
-                    self._request_queue.active_req_id,
-                )
-                self._emit_empty_response(dropped.req_id)
+    def _queue_manual_behind_active(self, request, req_id):
+        """Queue a manual request when another request is still running.
+
+        Parameters
+        ----------
+        request : _QueuedCompletionRequest
+            The manual request.
+        req_id : int
+            Its id.
+
+        Returns
+        -------
+        bool
+            True when the request was queued (not dispatched now).
+        """
+        if self._request_queue.active_req_id is None:
+            return False
+        # Only one request waits: an older queued one is answered empty.
+        dropped = self._request_queue.replace_queued(request)
+        if dropped is not None and dropped.req_id != req_id:
+            self._increment_metric("queued_dropped")
             logger.info(
-                "Manual AI completion req_id=%d queued behind active req_id=%s",
+                "Manual AI completion req_id=%d replaced queued req_id=%d while active req_id=%s was still running",
                 req_id,
+                dropped.req_id,
                 self._request_queue.active_req_id,
             )
-            return
-
-        self._dispatch_request(request)
+            self._emit_empty_response(dropped.req_id)
+        logger.info(
+            "Manual AI completion req_id=%d queued behind active req_id=%s",
+            req_id,
+            self._request_queue.active_req_id,
+        )
+        return True
 
     def _should_request_alternative(self, target):
         """Return True when the user is asking for another visible suggestion."""
@@ -1870,75 +2318,90 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._dispatch_request(request)
 
     def _dispatch_request(self, request):
-        """Dispatch a request to the worker thread if it is still valid."""
+        """Dispatch a request to the worker thread if it is still valid.
+
+        Parameters
+        ----------
+        request : _QueuedCompletionRequest
+            The request to send.
+        """
         req = request.req
         req_id = request.req_id
         target = request.target
-        if (
-            not self.get_conf("completions_enabled")
-            or self.get_conf("completion_manual_only", False) and not request.manual
-        ):
+        # Settings may have changed while the request waited.
+        if _completions_off_for(self.get_conf, request.manual):
             self._emit_empty_response(req_id)
             return
 
-        # Extract file content and cursor position
+        # The code around the cursor, from the tracked text of the version
+        # the request was made for.
         filename = target.filename
-        state = self._document_states.get(filename)
-        text = state.text if state is not None else ""
+        window = self._prefix_suffix_for_target(req_id, target)
+        if window is None:
+            return
+        prefix, suffix = window
 
-        if not text:
-            logger.info(
-                "Skipping AI completion req_id=%d for %s because no tracked file content is available",
-                req_id,
-                filename,
-            )
-            self._emit_empty_response(req_id)
+        # Some cursor spots never get a suggestion.
+        if self._skip_dispatch(req, req_id, filename, prefix, suffix):
             return
 
-        if state is None or state.version != target.version:
-            logger.info(
-                "Skipping AI completion req_id=%d for %s because the document version changed (tracked=%s target=%s)",
-                req_id,
-                filename,
-                getattr(state, "version", None),
-                target.version,
-            )
-            self._emit_empty_response(req_id)
-            return
+        # Short excerpts from other open files that use the same names.
+        related_snippets, base_prompt_prefix = self._related_context(target, prefix)
+        allow_multiline = _should_allow_multiline_completion(prefix)
 
-        anchor_offset = (
-            target.insert_offset
-            if target.insert_offset is not None
-            else target.offset
+        # Build model options from config
+        model = self._resolved_completion_model()
+        backend_settings = self._resolve_completion_backend_settings()
+        options = self._request_options(backend_settings, allow_multiline)
+        # Keys for cycling and caching, and the final prompt (which lists
+        # earlier candidates to avoid when an alternative is wanted).
+        cycle_key, avoid_texts, prompt_prefix, cache_key = self._request_keys(
+            request,
+            backend_settings,
+            model,
+            options,
+            base_prompt_prefix,
+            related_snippets,
+            prefix,
+            suffix,
         )
-        offset = max(0, min(anchor_offset, len(text)))
 
-        # Split file content at cursor position into prefix (before cursor)
-        # and suffix (after cursor) for the FIM model
-        prefix = text[:offset]
-        suffix = text[offset:]
+        # Track which request target this response belongs to.
+        self._remember_request(request, prefix, cache_key, cycle_key)
 
-        # Trim to reasonable sizes to keep model latency low.
-        # The model only needs nearby context, not the entire file.
-        prefix = prefix[-MAX_PREFIX_CHARS:]
-        suffix = suffix[:MAX_SUFFIX_CHARS]
-
-        skip_reason = self._should_skip_completion(req, prefix, suffix)
-        if skip_reason:
-            self._increment_metric("skipped")
-            logger.info(
-                "Skipping AI completion req_id=%d for %s: %s (prefix_chars=%d suffix_chars=%d current_line=%r)",
-                req_id,
-                filename,
-                skip_reason,
-                len(prefix),
-                len(suffix),
-                _summarize_text_for_log(prefix.rsplit('\n', 1)[-1]),
-            )
-            self._emit_empty_response(req_id)
-            self._set_ready_status()
+        # A cached answer for the same prompt is shown without the model.
+        if self._deliver_cached_completion(req_id, filename, suffix, cache_key):
             return
 
+        # Otherwise the worker asks the model.
+        self._send_to_worker(
+            request,
+            model,
+            prompt_prefix,
+            suffix,
+            options,
+            backend_settings,
+            related_snippets,
+            avoid_texts,
+        )
+
+    def _related_context(self, target, prefix):
+        """Find related excerpts in other open files and build the prompt.
+
+        Parameters
+        ----------
+        target : _CompletionTarget
+            Where the completion is for.
+        prefix : str
+            Code before the cursor.
+
+        Returns
+        -------
+        tuple
+            ``(related_snippets, base_prompt_prefix)``: the excerpts and
+            the prompt prefix that shows them before the code.
+        """
+        filename = target.filename
         related_snippets = build_related_completion_snippets(
             filename,
             prefix,
@@ -1952,12 +2415,178 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             prefix,
             related_snippets=related_snippets,
         )
-        allow_multiline = _should_allow_multiline_completion(prefix)
+        return related_snippets, base_prompt_prefix
 
-        # Build model options from config
-        model = self._resolved_completion_model()
-        backend_settings = self._resolve_completion_backend_settings()
-        options = {
+    def _send_to_worker(
+        self,
+        request,
+        model,
+        prompt_prefix,
+        suffix,
+        options,
+        backend_settings,
+        related_snippets,
+        avoid_texts,
+    ):
+        """Mark a request active and send it to the worker thread.
+
+        Parameters
+        ----------
+        request : _QueuedCompletionRequest
+            The request.
+        model : str
+            The completion model.
+        prompt_prefix : str
+            The full prompt prefix.
+        suffix : str
+            Code after the cursor.
+        options : dict
+            Options with the routing entries.
+        backend_settings : dict
+            The resolved completion backend (for the log).
+        related_snippets : list
+            Excerpts from other files (counted in the log).
+        avoid_texts : tuple of str
+            Earlier candidates the model is asked to avoid (counted).
+        """
+        req_id = request.req_id
+        self._increment_metric("cache_misses")
+        self._request_queue.start_active(req_id)
+        self._increment_metric("dispatched")
+        self._update_status("AI: generating")
+
+        logger.info(
+            "Dispatching AI completion req_id=%d target=%s provider=%s endpoint=%s model=%s single_line=%s prefix_chars=%d suffix_chars=%d related_snippets=%d alternative=%s avoid_texts=%d",
+            req_id,
+            _summarize_target_for_log(request.target),
+            backend_settings["provider_kind"],
+            backend_settings["endpoint"],
+            model,
+            options["_single_line"],
+            len(prompt_prefix),
+            len(suffix),
+            len(related_snippets),
+            request.alternative,
+            len(avoid_texts),
+        )
+
+        # Dispatch to the worker thread via signal
+        self._worker.sig_perform_completion.emit(
+            req_id, model, prompt_prefix, suffix, options
+        )
+
+    def _prefix_suffix_for_target(self, req_id, target):
+        """Return the code before and after the target, or answer empty.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id, answered empty when no usable text exists.
+        target : _CompletionTarget
+            Where the completion is for.
+
+        Returns
+        -------
+        tuple of (str, str) or None
+            Prefix and suffix, trimmed to the context limits; None when
+            the file is not tracked or has changed since the request.
+        """
+        # Extract file content and cursor position
+        filename = target.filename
+        state = self._document_states.get(filename)
+        text = state.text if state is not None else ""
+
+        if not text:
+            logger.info(
+                "Skipping AI completion req_id=%d for %s because no tracked file content is available",
+                req_id,
+                filename,
+            )
+            self._emit_empty_response(req_id)
+            return None
+
+        # A newer text means the cursor spot may no longer exist.
+        if state is None or state.version != target.version:
+            logger.info(
+                "Skipping AI completion req_id=%d for %s because the document version changed (tracked=%s target=%s)",
+                req_id,
+                filename,
+                getattr(state, "version", None),
+                target.version,
+            )
+            self._emit_empty_response(req_id)
+            return None
+
+        # The insertion point, clamped to the text.
+        anchor_offset = (
+            target.insert_offset if target.insert_offset is not None else target.offset
+        )
+        offset = max(0, min(anchor_offset, len(text)))
+
+        # Split file content at cursor position into prefix (before cursor)
+        # and suffix (after cursor) for the FIM model
+        prefix = text[:offset]
+        suffix = text[offset:]
+
+        # Trim to reasonable sizes to keep model latency low.
+        # The model only needs nearby context, not the entire file.
+        prefix = prefix[-MAX_PREFIX_CHARS:]
+        suffix = suffix[:MAX_SUFFIX_CHARS]
+        return prefix, suffix
+
+    def _skip_dispatch(self, req, req_id, filename, prefix, suffix):
+        """Answer empty when the cursor spot should get no suggestion.
+
+        Parameters
+        ----------
+        req : dict
+            The completion request.
+        req_id : int
+            Request id.
+        filename : str
+            File of the request (for the log).
+        prefix, suffix : str
+            Code before and after the cursor.
+
+        Returns
+        -------
+        bool
+            True when the request was skipped.
+        """
+        skip_reason = self._should_skip_completion(req, prefix, suffix)
+        if not skip_reason:
+            return False
+        self._increment_metric("skipped")
+        logger.info(
+            "Skipping AI completion req_id=%d for %s: %s (prefix_chars=%d suffix_chars=%d current_line=%r)",
+            req_id,
+            filename,
+            skip_reason,
+            len(prefix),
+            len(suffix),
+            _summarize_text_for_log(prefix.rsplit("\n", 1)[-1]),
+        )
+        self._emit_empty_response(req_id)
+        self._set_ready_status()
+        return True
+
+    def _request_options(self, backend_settings, allow_multiline):
+        """Return the options sent to the worker with one request.
+
+        Parameters
+        ----------
+        backend_settings : dict
+            The resolved completion backend.
+        allow_multiline : bool
+            Whether a multi-line completion fits the cursor spot.
+
+        Returns
+        -------
+        dict
+            Generation options plus the ``_``-prefixed routing entries the
+            worker takes out before calling the model.
+        """
+        return {
             "temperature": self.get_conf("completion_temperature"),
             "num_predict": self.get_conf("completion_max_tokens"),
             "_single_line": not allow_multiline,
@@ -1965,6 +2594,48 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             "_provider_endpoint": backend_settings["endpoint"],
             "_provider_api_key": backend_settings["api_key"],
         }
+
+    def _request_keys(
+        self,
+        request,
+        backend_settings,
+        model,
+        options,
+        base_prompt_prefix,
+        related_snippets,
+        prefix,
+        suffix,
+    ):
+        """Return the cycle key, avoided texts, final prompt and cache key.
+
+        The cycle key identifies the cursor context without the avoided
+        texts, so every candidate seen there is remembered together; the
+        cache key includes them, so an alternative request is not answered
+        from the cache with the suggestion it wants to avoid.
+
+        Parameters
+        ----------
+        request : _QueuedCompletionRequest
+            The request; ``alternative`` asks to avoid earlier candidates.
+        backend_settings : dict
+            The resolved completion backend.
+        model : str
+            The completion model.
+        options : dict
+            Options from ``_request_options``.
+        base_prompt_prefix : str
+            The prompt prefix without avoided texts.
+        related_snippets : list
+            Excerpts from other open files.
+        prefix, suffix : str
+            Code before and after the cursor.
+
+        Returns
+        -------
+        tuple
+            ``(cycle_key, avoid_texts, prompt_prefix, cache_key)``.
+        """
+        filename = request.target.filename
         cycle_key = _CompletionCycleKey(
             host=backend_settings["cache_id"],
             model=model,
@@ -1974,6 +2645,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             prompt_prefix=base_prompt_prefix,
             suffix=suffix,
         )
+        # Earlier candidates at this spot, to ask the model for another.
         avoid_texts = ()
         if request.alternative:
             avoid_texts = tuple(self._candidate_store.texts(cycle_key))
@@ -1992,8 +2664,24 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             prompt_prefix=prompt_prefix,
             suffix=suffix,
         )
+        return cycle_key, avoid_texts, prompt_prefix, cache_key
 
-        # Track which request target this response belongs to.
+    def _remember_request(self, request, prefix, cache_key, cycle_key):
+        """Record what the answer to a request must be checked against.
+
+        Parameters
+        ----------
+        request : _QueuedCompletionRequest
+            The request being dispatched.
+        prefix : str
+            Code before the cursor (for the terms used in scoring).
+        cache_key : _CompletionCacheKey
+            Where to cache the answer.
+        cycle_key : _CompletionCycleKey
+            Where to remember the answer as a candidate.
+        """
+        req_id = request.req_id
+        target = request.target
         self._req_targets[req_id] = target
         self._req_cache_keys[req_id] = cache_key
         self._req_cycle_keys[req_id] = cycle_key
@@ -2001,51 +2689,46 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             extract_completion_terms(prefix, current_word=target.current_word)
         )
         self._req_manual[req_id] = request.manual
+        # The backend revision lets answers from an older backend be dropped.
         self._req_revisions[req_id] = self._backend_revision
 
+    def _deliver_cached_completion(self, req_id, filename, suffix, cache_key):
+        """Deliver a cached answer for the same prompt, if there is one.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id.
+        filename : str
+            File of the request (for the log).
+        suffix : str
+            Code after the cursor.
+        cache_key : _CompletionCacheKey
+            Key of the prompt.
+
+        Returns
+        -------
+        bool
+            True when a cached answer was delivered.
+        """
         cached_completion = self._completion_cache.get(cache_key)
-        if cached_completion is not _CompletionCache._MISSING:
-            self._increment_metric("cache_hits")
-            logger.info(
-                "AI completion cache hit for req_id=%d on %s",
-                req_id,
-                filename,
-            )
-            self._deliver_completion_result(
-                req_id,
-                str((cached_completion or {}).get("text", "")),
-                suffix,
-                source="cache",
-                cached_filter_reason=(cached_completion or {}).get(
-                    "filter_reason"
-                ),
-            )
-            return
-
-        self._increment_metric("cache_misses")
-        self._request_queue.start_active(req_id)
-        self._increment_metric("dispatched")
-        self._update_status("AI: generating")
-
+        if cached_completion is _CompletionCache._MISSING:
+            return False
+        self._increment_metric("cache_hits")
         logger.info(
-            "Dispatching AI completion req_id=%d target=%s provider=%s endpoint=%s model=%s single_line=%s prefix_chars=%d suffix_chars=%d related_snippets=%d alternative=%s avoid_texts=%d",
+            "AI completion cache hit for req_id=%d on %s",
             req_id,
-            _summarize_target_for_log(target),
-            backend_settings["provider_kind"],
-            backend_settings["endpoint"],
-            model,
-            not allow_multiline,
-            len(prompt_prefix),
-            len(suffix),
-            len(related_snippets),
-            request.alternative,
-            len(avoid_texts),
+            filename,
         )
-
-        # Dispatch to the worker thread via signal
-        self._worker.sig_perform_completion.emit(
-            req_id, model, prompt_prefix, suffix, options
+        # A cached entry keeps the filter verdict of the first answer.
+        self._deliver_completion_result(
+            req_id,
+            str((cached_completion or {}).get("text", "")),
+            suffix,
+            source="cache",
+            cached_filter_reason=(cached_completion or {}).get("filter_reason"),
         )
+        return True
 
     # --- Worker response handlers ---
 
@@ -2063,7 +2746,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             completion_text: The cleaned completion text (str).
             suffix: The code after the cursor (for reference).
         """
-        self._deliver_completion_result(req_id, completion_text, suffix, source="worker")
+        self._deliver_completion_result(
+            req_id, completion_text, suffix, source="worker"
+        )
 
     def _on_completion_error(self, req_id, error_msg):
         """Handle an error from the worker thread.
@@ -2084,8 +2769,10 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         manual = self._req_manual.pop(req_id, False)
         revision = self._req_revisions.pop(req_id, None)
         if (
-            revision != self._backend_revision or target is None
-            or self.get_conf("completion_manual_only", False) and not manual
+            revision != self._backend_revision
+            or target is None
+            or self.get_conf("completion_manual_only", False)
+            and not manual
         ):
             self._finish_request(req_id)
             return
@@ -2154,7 +2841,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._update_status(f"AI: loading {_short_completion_model_label(model)}…")
         logger.info("Requesting AI completion model warm-up for %s", model)
         self._warming_request = {
-            **backend_settings, "model": model, "revision": self._backend_revision,
+            **backend_settings,
+            "model": model,
+            "revision": self._backend_revision,
         }
         self._worker.sig_warm_up.emit(dict(self._warming_request))
 
@@ -2243,8 +2932,12 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         """Return True if an error looks like an Ollama connectivity issue."""
         lowered = error_msg.lower()
         offline_markers = (
-            "connect", "connection refused", "failed to establish",
-            "timed out", "timeout", "all connection attempts failed",
+            "connect",
+            "connection refused",
+            "failed to establish",
+            "timed out",
+            "timeout",
+            "all connection attempts failed",
         )
         return any(marker in lowered for marker in offline_markers)
 
@@ -2276,9 +2969,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             backend_settings.get("profile_id", ""),
         )
         self._worker.update_backend_settings(backend_settings)
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+        self._drop_cached_completions()
         if self.get_conf("completions_enabled"):
             self._set_ready_status()
             self._request_model_warm_up(backend_settings)
@@ -2387,9 +3078,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._model_fallback = ""
         self._invalidate_backend_requests()
         self._last_warm_up_detail = ""
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+        self._drop_cached_completions()
         if self.get_conf("completions_enabled"):
             self._set_ready_status()
             self._request_model_warm_up()
@@ -2397,35 +3086,39 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
     @on_conf_change(option="chat_model")
     def on_chat_model_changed(self, _value):
         """The chat model backs completions when no completion model is set."""
-        following_chat = bool(self._model_fallback) or str(
-            self.get_conf("completion_model") or ""
-        ).strip() in _GENERIC_COMPLETION_MODEL_NAMES
+        following_chat = (
+            bool(self._model_fallback)
+            or str(self.get_conf("completion_model") or "").strip()
+            in _GENERIC_COMPLETION_MODEL_NAMES
+        )
         self._model_fallback = ""
         if following_chat:
             self._invalidate_backend_requests()
             self._last_warm_up_detail = ""
-            self._completion_cache.clear()
-            self._candidate_store.clear()
-            self._shown_candidates.clear()
+            self._drop_cached_completions()
             if self.get_conf("completions_enabled"):
                 self._set_ready_status()
                 self._request_model_warm_up()
 
-    @on_conf_change(option="completion_temperature")
-    def on_completion_temperature_changed(self, _value):
-        """Drop cached completions when the generation temperature changes."""
-        self._completion_cache.clear()
-        self._candidate_store.clear()
-        self._shown_candidates.clear()
+    @on_conf_change(option=["completion_temperature", "completion_max_tokens"])
+    def on_completion_generation_changed(self, _option, _value):
+        """Drop cached completions when the temperature or token budget changes.
+
+        A stored suggestion was made under the old values, so showing it again
+        would not reflect the new setting.
+        """
+        self._drop_cached_completions()
         self._invalidate_backend_requests(warm_up=False)
 
-    @on_conf_change(option="completion_max_tokens")
-    def on_completion_max_tokens_changed(self, _value):
-        """Drop cached completions when the completion budget changes."""
+    def _drop_cached_completions(self):
+        """Forget every cached, stored and shown suggestion.
+
+        Used whenever the backend, the model or a generation setting changes:
+        a suggestion made under the old one must not come back.
+        """
         self._completion_cache.clear()
         self._candidate_store.clear()
         self._shown_candidates.clear()
-        self._invalidate_backend_requests(warm_up=False)
 
     def _invalidate_backend_requests(self, *, warm_up=True):
         """Keep late completion and warm-up results on their original backend."""
@@ -2556,7 +3249,18 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         return None
 
     def record_ghost_event(self, event_name, payload=None):
-        """Record one ghost-text lifecycle event from the editor layer."""
+        """Record one ghost-text lifecycle event from the editor layer.
+
+        Parameters
+        ----------
+        event_name : str
+            ``shown``, ``accepted``, ``advanced``, ``dismissed`` or
+            ``suppressed``.
+        payload : dict, optional
+            Event details: ``reason``, ``method``, the ``target`` and the
+            ghost range.
+        """
+        # Keep the map of visible ghost ranges up to date first.
         payload = payload or {}
         update_visible_ghosts(self._visible_ghosts, payload)
         reason = str(payload.get("reason", "") or "")
@@ -2564,62 +3268,19 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         target = payload.get("target") or {}
         filename = str(target.get("filename", "") or "")
 
-        if event_name == "shown":
-            self._increment_metric("shown")
-        elif event_name == "accepted":
-            self._increment_metric("accepted")
-            if method == "word":
-                self._increment_metric("accepted_word")
-            elif method == "line":
-                self._increment_metric("accepted_line")
-            else:
-                self._increment_metric("accepted_full")
-        elif event_name == "advanced" and method == "typed":
-            self._increment_metric("typed_advances")
-        elif event_name == "dismissed":
-            metric_name = {
-                "escape": "dismissed_escape",
-                "backspace": "dismissed_backspace",
-                "typing": "dismissed_typing",
-                "cursor_move": "dismissed_cursor_move",
-                "popup_visible": "dismissed_popup_visible",
-            }.get(reason)
-            if metric_name:
-                self._increment_metric(metric_name)
-            if reason in {"escape", "backspace"} and filename:
-                state = self._document_states.get(filename)
-                self._dismissed_targets[filename] = _CompletionTarget(
-                    filename=filename,
-                    version=int(target.get("version", getattr(state, "version", 0)) or 0),
-                    line=int(target.get("line", 0)),
-                    column=int(target.get("column", 0)),
-                    offset=int(target.get("offset", 0)),
-                    current_word=str(target.get("current_word", "") or ""),
-                    insert_line=(
-                        int(target["insert_line"])
-                        if target.get("insert_line") is not None
-                        else None
-                    ),
-                    insert_column=(
-                        int(target["insert_column"])
-                        if target.get("insert_column") is not None
-                        else None
-                    ),
-                    insert_offset=(
-                        int(target["insert_offset"])
-                        if target.get("insert_offset") is not None
-                        else None
-                    ),
-                )
-        elif event_name == "suppressed" and reason in (
-            "popup_visible",
-            "native_popup",
-        ):
-            self._increment_metric("suppressed_popup_visible")
+        # Count the event for the status tooltip.
+        self._count_ghost_event(event_name, method, reason)
 
+        # An explicit dismissal (Escape, Backspace) is remembered, so the
+        # same suggestion is not shown again at that spot.
+        if event_name == "dismissed" and reason in {"escape", "backspace"} and filename:
+            self._remember_dismissed_target(filename, target)
+
+        # Accepting a suggestion lifts any dismissal in the file.
         if event_name == "accepted" and filename:
             self._dismissed_targets.pop(filename, None)
 
+        # A suggestion that is gone can no longer be cycled.
         if event_name in {"dismissed", "accepted"} and filename:
             self._shown_candidates.pop(filename, None)
 
@@ -2632,6 +3293,84 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         )
         self._refresh_status_tooltip()
 
+    def _count_ghost_event(self, event_name, method, reason):
+        """Increment the metrics that one ghost lifecycle event affects.
+
+        Parameters
+        ----------
+        event_name : str
+            The lifecycle event.
+        method : str
+            How a suggestion was accepted or advanced.
+        reason : str
+            Why a suggestion was dismissed or suppressed.
+        """
+        if event_name == "shown":
+            self._increment_metric("shown")
+        elif event_name == "accepted":
+            # Every acceptance, and how much was taken.
+            self._increment_metric("accepted")
+            if method == "word":
+                self._increment_metric("accepted_word")
+            elif method == "line":
+                self._increment_metric("accepted_line")
+            else:
+                self._increment_metric("accepted_full")
+        elif event_name == "advanced" and method == "typed":
+            self._increment_metric("typed_advances")
+        elif event_name == "dismissed":
+            # Only the dismissal reasons the tooltip lists are counted.
+            metric_name = {
+                "escape": "dismissed_escape",
+                "backspace": "dismissed_backspace",
+                "typing": "dismissed_typing",
+                "cursor_move": "dismissed_cursor_move",
+                "popup_visible": "dismissed_popup_visible",
+            }.get(reason)
+            if metric_name:
+                self._increment_metric(metric_name)
+        elif event_name == "suppressed" and reason in (
+            "popup_visible",
+            "native_popup",
+        ):
+            self._increment_metric("suppressed_popup_visible")
+
+    def _remember_dismissed_target(self, filename, target):
+        """Store the spot of an explicitly dismissed suggestion.
+
+        Parameters
+        ----------
+        filename : str
+            File of the suggestion.
+        target : dict
+            The target payload of the dismissed suggestion; a missing
+            version is taken from the tracked document.
+        """
+        state = self._document_states.get(filename)
+        self._dismissed_targets[filename] = _CompletionTarget(
+            filename=filename,
+            version=int(target.get("version", getattr(state, "version", 0)) or 0),
+            line=int(target.get("line", 0)),
+            column=int(target.get("column", 0)),
+            offset=int(target.get("offset", 0)),
+            current_word=str(target.get("current_word", "") or ""),
+            insert_line=(
+                int(target["insert_line"])
+                if target.get("insert_line") is not None
+                else None
+            ),
+            insert_column=(
+                int(target["insert_column"])
+                if target.get("insert_column") is not None
+                else None
+            ),
+            insert_offset=(
+                int(target["insert_offset"])
+                if target.get("insert_offset") is not None
+                else None
+            ),
+        )
+
     def get_metrics_snapshot(self):
         """Return one serializable snapshot of local completion metrics."""
         snapshot = dict(self._metrics)
@@ -2640,142 +3379,72 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         snapshot["current_status"] = self._current_status_text
         return snapshot
 
-    def _deliver_completion_result(self, req_id, completion_text, suffix,
-                                   source="worker", cached_filter_reason=None):
-        """Deliver one completion result from the worker or local cache."""
+    def _deliver_completion_result(
+        self,
+        req_id,
+        completion_text,
+        suffix,
+        source="worker",
+        cached_filter_reason=None,
+    ):
+        """Deliver one completion result from the worker or local cache.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id.
+        completion_text : str
+            The cleaned answer of the worker, or the cached text.
+        suffix : str
+            Code after the cursor when the request was made.
+        source : str
+            ``worker`` or ``cache`` (a cached text is already filtered).
+        cached_filter_reason : str, optional
+            The filter verdict stored with a cached text.
+        """
+        # Spyder's request is always answered empty: the suggestion goes to
+        # the ghost text, not to Spyder's popup.
         self._emit_empty_response(req_id)
 
-        target = self._req_targets.pop(req_id, None)
-        cache_key = self._req_cache_keys.pop(req_id, None)
-        cycle_key = self._req_cycle_keys.pop(req_id, None)
-        related_terms = self._req_related_terms.pop(req_id, ())
-        manual = self._req_manual.pop(req_id, False)
-        revision = self._req_revisions.pop(req_id, None)
-        if (
-            revision != self._backend_revision
-            or self.get_conf("completion_manual_only", False) and not manual
-        ):
-            self._finish_request(req_id)
-            return
-        if target is None:
-            logger.info(
-                "Dropping AI completion result req_id=%d from %s because request metadata is gone",
-                req_id,
-                source,
-            )
-            self._finish_request(req_id)
+        # What was recorded when the request was dispatched.
+        target, cache_key, cycle_key, related_terms, manual, revision = (
+            self._pop_request_record(req_id)
+        )
+        # Drop answers the person no longer wants or that no longer fit.
+        if not self._result_still_wanted(req_id, source, target, manual, revision):
             return
 
         filename = target.filename
         state = self._document_states.get(filename)
 
-        if not self._is_target_current(target):
-            self._increment_metric("stale_discarded")
-            logger.info(
-                "Discarded stale AI completion req_id=%d for %s from %s",
-                req_id,
-                filename,
-                source,
-            )
-            self._finish_request(req_id)
-            return
+        # The code around the target as it is now.
+        current_prefix, current_suffix = self._text_around_target(state, target)
 
-        if self._is_target_dismissed(target):
-            logger.info(
-                "Suppressed AI completion req_id=%d for %s because the target was explicitly dismissed",
-                req_id,
-                filename,
-            )
-            self._finish_request(req_id)
-            return
-
-        current_suffix = ""
-        current_offset = (
-            target.insert_offset
-            if target.insert_offset is not None
-            else target.offset
+        # Filter the answer against the current code.
+        final_text, filter_reason = self._final_completion_text(
+            req_id,
+            source,
+            completion_text,
+            cached_filter_reason,
+            state,
+            target,
+            current_prefix,
+            current_suffix,
         )
-        if state is not None and 0 <= current_offset <= len(state.text):
-            current_prefix = state.text[:current_offset]
-            current_suffix = state.text[current_offset:]
-        else:
-            current_prefix = ""
 
-        if source == "cache":
-            final_text = completion_text or ""
-            filter_reason = cached_filter_reason
-        else:
-            final_text, filter_reason = _finalize_completion_text(
-                completion_text,
-                current_suffix,
-                current_prefix,
-            )
-            if (
-                final_text
-                and state is not None
-                and _looks_like_invalid_blank_line_operator_continuation(
-                    state.text,
-                    target,
-                    final_text,
-                )
-            ):
-                logger.info(
-                    "Rejecting AI completion req_id=%d for %s because it starts with a bare operator on a fresh blank line: preview=%r",
-                    req_id,
-                    filename,
-                    _summarize_text_for_log(final_text, max_chars=100),
-                )
-                final_text = ""
-                filter_reason = "invalid_operator_continuation"
+        # Cache the verdict so the same prompt is not asked again.
+        self._cache_completion_result(
+            req_id, filename, cache_key, final_text, filter_reason
+        )
 
-        if cache_key is not None and final_text:
-            self._completion_cache.put(
-                cache_key,
-                {
-                    "text": final_text,
-                    "filter_reason": filter_reason,
-                },
-            )
-        elif cache_key is not None and filter_reason:
-            logger.info(
-                "Not caching empty filtered AI completion req_id=%d for %s: reason=%s",
-                req_id,
-                filename,
-                filter_reason,
-            )
-
+        # Show the suggestion, or record why nothing is shown.
         if final_text and filename and self.get_conf("completions_enabled"):
-            candidate_score = score_completion_candidate(
-                final_text,
-                current_word=target.current_word,
-                single_line=bool(getattr(cache_key, "single_line", False)),
-                related_terms=related_terms,
-            )
-            self._candidate_store.remember(cycle_key, final_text, candidate_score)
-            self._shown_candidates[filename] = {
-                "target": target,
-                "text": final_text,
-                "cycle_key": cycle_key,
-            }
-            self.sig_ghost_text_ready.emit(
-                filename,
-                final_text,
-                target.to_payload(),
-            )
-            logger.info(
-                "Delivering ghost text for %s from %s: %d chars score=%d preview=%r",
-                filename,
-                source,
-                len(final_text),
-                candidate_score,
-                _summarize_text_for_log(final_text, max_chars=100),
+            self._show_completion_candidate(
+                target, final_text, source, cache_key, cycle_key, related_terms
             )
         elif filter_reason:
-            metric_name = {
-                "duplicate": "filtered_duplicate",
-                "repetition": "filtered_repetition",
-                "overlap": "filtered_overlap",
-            }.get(filter_reason)
+            # Count the filters the tooltip lists.
+            metric_name = FILTER_REASON_METRICS.get(filter_reason)
             if metric_name:
                 self._increment_metric(metric_name)
             logger.info(
@@ -2795,6 +3464,269 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
 
         self._finish_request(req_id)
 
+    def _pop_request_record(self, req_id):
+        """Take everything recorded for a request out of the maps.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id.
+
+        Returns
+        -------
+        tuple
+            ``(target, cache_key, cycle_key, related_terms, manual,
+            revision)``; missing entries are None, ``()`` or False.
+        """
+        target = self._req_targets.pop(req_id, None)
+        cache_key = self._req_cache_keys.pop(req_id, None)
+        cycle_key = self._req_cycle_keys.pop(req_id, None)
+        related_terms = self._req_related_terms.pop(req_id, ())
+        manual = self._req_manual.pop(req_id, False)
+        revision = self._req_revisions.pop(req_id, None)
+        return target, cache_key, cycle_key, related_terms, manual, revision
+
+    def _result_still_wanted(self, req_id, source, target, manual, revision):
+        """Check that a result may still be shown; finish the request if not.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id.
+        source : str
+            ``worker`` or ``cache`` (for the log).
+        target : _CompletionTarget or None
+            Where the completion was for.
+        manual : bool
+            Whether the person asked for it.
+        revision : int or None
+            Backend revision when the request was dispatched.
+
+        Returns
+        -------
+        bool
+            False when the result was dropped.
+        """
+        # The backend changed, or only manual requests are wanted now.
+        if (
+            revision != self._backend_revision
+            or self.get_conf("completion_manual_only", False)
+            and not manual
+        ):
+            self._finish_request(req_id)
+            return False
+        if target is None:
+            logger.info(
+                "Dropping AI completion result req_id=%d from %s because request metadata is gone",
+                req_id,
+                source,
+            )
+            self._finish_request(req_id)
+            return False
+
+        filename = target.filename
+
+        # The cursor moved on or the text changed since the request.
+        if not self._is_target_current(target):
+            self._increment_metric("stale_discarded")
+            logger.info(
+                "Discarded stale AI completion req_id=%d for %s from %s",
+                req_id,
+                filename,
+                source,
+            )
+            self._finish_request(req_id)
+            return False
+
+        # The person dismissed a suggestion at this spot.
+        if self._is_target_dismissed(target):
+            logger.info(
+                "Suppressed AI completion req_id=%d for %s because the target was explicitly dismissed",
+                req_id,
+                filename,
+            )
+            self._finish_request(req_id)
+            return False
+        return True
+
+    @staticmethod
+    def _text_around_target(state, target):
+        """Return the tracked text before and after the target offset.
+
+        Parameters
+        ----------
+        state : _TrackedDocumentState or None
+            The tracked document.
+        target : _CompletionTarget
+            Where the completion is for.
+
+        Returns
+        -------
+        tuple of (str, str)
+            Prefix and suffix; both empty when the offset is outside the
+            text.
+        """
+        current_suffix = ""
+        current_offset = (
+            target.insert_offset if target.insert_offset is not None else target.offset
+        )
+        if state is not None and 0 <= current_offset <= len(state.text):
+            current_prefix = state.text[:current_offset]
+            current_suffix = state.text[current_offset:]
+        else:
+            current_prefix = ""
+        return current_prefix, current_suffix
+
+    def _final_completion_text(
+        self,
+        req_id,
+        source,
+        completion_text,
+        cached_filter_reason,
+        state,
+        target,
+        current_prefix,
+        current_suffix,
+    ):
+        """Return the text to show and why it was filtered, if it was.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id (for the log).
+        source : str
+            ``worker`` or ``cache``.
+        completion_text : str
+            The answer.
+        cached_filter_reason : str or None
+            The stored verdict of a cached answer.
+        state : _TrackedDocumentState or None
+            The tracked document.
+        target : _CompletionTarget
+            Where the completion is for.
+        current_prefix, current_suffix : str
+            The code around the target now.
+
+        Returns
+        -------
+        tuple of (str, str or None)
+            The final text (empty when filtered) and the filter reason.
+        """
+        # A cached text was filtered when it was stored.
+        if source == "cache":
+            final_text = completion_text or ""
+            filter_reason = cached_filter_reason
+        else:
+            # Trim overlap with the code below and drop duplicates and
+            # repetitions.
+            final_text, filter_reason = _finalize_completion_text(
+                completion_text,
+                current_suffix,
+                current_prefix,
+            )
+            # On a fresh blank line, a suggestion that starts with an
+            # operator would continue the previous statement by mistake.
+            if (
+                final_text
+                and state is not None
+                and _looks_like_invalid_blank_line_operator_continuation(
+                    state.text,
+                    target,
+                    final_text,
+                )
+            ):
+                logger.info(
+                    "Rejecting AI completion req_id=%d for %s because it starts with a bare operator on a fresh blank line: preview=%r",
+                    req_id,
+                    target.filename,
+                    _summarize_text_for_log(final_text, max_chars=100),
+                )
+                final_text = ""
+                filter_reason = "invalid_operator_continuation"
+        return final_text, filter_reason
+
+    def _cache_completion_result(
+        self, req_id, filename, cache_key, final_text, filter_reason
+    ):
+        """Cache a shown completion; leave filtered empty ones out.
+
+        Parameters
+        ----------
+        req_id : int
+            Request id (for the log).
+        filename : str
+            File of the request (for the log).
+        cache_key : _CompletionCacheKey or None
+            Key of the prompt.
+        final_text : str
+            The text to show, possibly empty.
+        filter_reason : str or None
+            Why the text was filtered, if it was.
+        """
+        if cache_key is not None and final_text:
+            self._completion_cache.put(
+                cache_key,
+                {
+                    "text": final_text,
+                    "filter_reason": filter_reason,
+                },
+            )
+        elif cache_key is not None and filter_reason:
+            logger.info(
+                "Not caching empty filtered AI completion req_id=%d for %s: reason=%s",
+                req_id,
+                filename,
+                filter_reason,
+            )
+
+    def _show_completion_candidate(
+        self, target, final_text, source, cache_key, cycle_key, related_terms
+    ):
+        """Score, remember and emit one suggestion for ghost display.
+
+        Parameters
+        ----------
+        target : _CompletionTarget
+            Where the suggestion goes.
+        final_text : str
+            The suggestion.
+        source : str
+            ``worker`` or ``cache`` (for the log).
+        cache_key : _CompletionCacheKey or None
+            Key of the prompt; tells whether one line was asked for.
+        cycle_key : _CompletionCycleKey or None
+            Where to remember the candidate for cycling.
+        related_terms : tuple of str
+            Terms near the cursor, used in the score.
+        """
+        filename = target.filename
+        # Score the candidate so the best ones come first when cycling.
+        candidate_score = score_completion_candidate(
+            final_text,
+            current_word=target.current_word,
+            single_line=bool(getattr(cache_key, "single_line", False)),
+            related_terms=related_terms,
+        )
+        self._candidate_store.remember(cycle_key, final_text, candidate_score)
+        self._shown_candidates[filename] = {
+            "target": target,
+            "text": final_text,
+            "cycle_key": cycle_key,
+        }
+        self.sig_ghost_text_ready.emit(
+            filename,
+            final_text,
+            target.to_payload(),
+        )
+        logger.info(
+            "Delivering ghost text for %s from %s: %d chars score=%d preview=%r",
+            filename,
+            source,
+            len(final_text),
+            candidate_score,
+            _summarize_text_for_log(final_text, max_chars=100),
+        )
+
     def _increment_metric(self, key, amount=1):
         """Increment one local completion metric counter."""
         self._metrics[key] = int(self._metrics.get(key, 0)) + int(amount)
@@ -2806,11 +3738,23 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._update_status(self._current_status_text)
 
     def _build_status_payload(self, short_text):
-        """Build the status-bar payload with a metrics-rich tooltip."""
+        """Build the status-bar payload with a metrics-rich tooltip.
+
+        Parameters
+        ----------
+        short_text : str
+            The status-bar text.
+
+        Returns
+        -------
+        dict
+            ``short`` (the status text) and ``long`` (the tooltip).
+        """
         metrics = self.get_metrics_snapshot()
         backend_settings = self._resolve_completion_backend_settings()
         provider_label = backend_settings.get("provider_label", "AI")
         model_name = self._resolved_completion_model()
+        # The backend and model, any model problem, then the counters.
         tooltip_lines = [
             f"AI Code Completion status ({provider_label})",
             "",
@@ -2831,11 +3775,30 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 else []
             ),
             "",
+            *self._metrics_tooltip_lines(metrics),
+        ]
+        return {
+            "short": short_text,
+            "long": "\n".join(tooltip_lines),
+        }
+
+    @staticmethod
+    def _metrics_tooltip_lines(metrics):
+        """Return the tooltip lines that report the completion counters.
+
+        Parameters
+        ----------
+        metrics : dict
+            Snapshot from ``get_metrics_snapshot``.
+
+        Returns
+        -------
+        list of str
+            One line per group of counters.
+        """
+        return [
             f"Requests: {metrics['requests_received']}",
-            (
-                "Shown / accepted: "
-                f"{metrics['shown']} / {metrics['accepted']}"
-            ),
+            ("Shown / accepted: " f"{metrics['shown']} / {metrics['accepted']}"),
             (
                 "Accepted modes: "
                 f"full={metrics['accepted_full']}, "
@@ -2873,7 +3836,3 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 f"{metrics['suppressed_popup_visible']} / {metrics['errors']}"
             ),
         ]
-        return {
-            "short": short_text,
-            "long": "\n".join(tooltip_lines),
-        }

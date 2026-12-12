@@ -8,7 +8,6 @@ vertically as the user types more lines (up to a maximum height).
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import QPlainTextEdit
 
-
 # Height limits for the auto-resizing input area.
 # MIN = single line + padding, MAX = ~6 lines before scrolling kicks in.
 _MIN_HEIGHT = 56
@@ -33,14 +32,20 @@ class ChatInput(QPlainTextEdit):
     focus_lost = Signal()
 
     def __init__(self, parent=None):
+        """Create the input with its placeholder, size bounds and auto-resize.
+
+        Parameters
+        ----------
+        parent : QWidget, optional
+            The Qt parent.
+        """
         super().__init__(parent)
         # Consulted before this widget's own key handling; see
         # set_key_interceptor. None until something installs one, so the input
         # keeps working on its own.
         self._key_interceptor = None
-        self.setPlaceholderText(
-            "Ask about your code…"
-        )
+        self.setPlaceholderText("Ask about your code…")
+        # Name the input for screen readers, and show the send keys on hover.
         self.setAccessibleName("Message to AI assistant")
         self.setToolTip("Enter to send · Shift+Enter for a new line")
         self.setMaximumHeight(_MAX_HEIGHT)

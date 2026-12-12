@@ -13,6 +13,7 @@ import re
 
 from spyder_ai_assistant.utils.project_tools import read_project_file
 
+# The character that opens a mention in the chat input.
 MENTION_PREFIX = "@"
 # At most this many files are attached to one message: each can be up to the
 # read tool's character limit, and a small local model's context is finite.
@@ -35,9 +36,11 @@ def resolve_mention_token(text, cursor_position):
     """
     text = text or ""
     position = int(cursor_position)
+    # Walk back from the caret to the start of the current word.
     start = position
     while start > 0 and not text[start - 1].isspace():
         start -= 1
+    # Only a word that opens with "@" is a mention being typed.
     word = text[start:position]
     if not word.startswith(MENTION_PREFIX):
         return None
@@ -50,6 +53,8 @@ def resolve_mention_token(text, cursor_position):
 def build_mention_entries(open_files, project_files):
     """Rows for the popup: open editor files first, then the project's, once each."""
     entries, seen = [], set()
+    # Open files come first and are marked "open"; a project file that is
+    # also open is listed only once, with its "open" mark.
     for path, detail in [(p, "open") for p in open_files] + [
         (p, "") for p in project_files
     ]:
@@ -66,9 +71,11 @@ def find_mentions(text):
     """The distinct mentions in a message, in order of first appearance."""
     mentions, seen = [], set()
     for match in _MENTION_RE.finditer(text or ""):
+        # The same token typed twice attaches the file only once.
         if match.group(0) in seen:
             continue
         seen.add(match.group(0))
+        # The optional ":start-end" suffix gives a 1-based line range.
         start, end = match.group(2), match.group(3)
         mentions.append(
             {
@@ -89,23 +96,29 @@ def read_mentions(root, mentions):
     the project, binary, too large).
     """
     attachments = []
+    # Mentions past the limit are dropped, to protect the model's context.
     for mention in mentions[:MAX_MENTIONS]:
+        # The line range as shown to the user ("12-30"), or "" for the file.
         lines = (
             f"{mention['start_line']}-{mention['end_line']}"
             if mention["start_line"] is not None
             else ""
         )
         entry = {"path": mention["path"], "lines": lines, "text": "", "error": ""}
+        # Without a project or file folder there is nothing to read from.
         if not root:
             entry["error"] = "no project or file folder is open"
             attachments.append(entry)
             continue
+        # Ask the read tool's reader for the file, or only the range given.
         args = {"path": mention["path"]}
         if mention["start_line"] is not None:
             args.update(start_line=mention["start_line"], end_line=mention["end_line"])
         try:
             payload, _note = read_project_file(root, args)
         except (ValueError, OSError) as error:
+            # A refused or failed read is kept with a short reason, so the
+            # notice can tell the user why the file was not attached.
             entry["error"] = _short_reason(str(error))
         else:
             entry["text"] = payload["content"]
@@ -116,6 +129,7 @@ def read_mentions(root, mentions):
 def _short_reason(message):
     """The reader's refusal in the few words a notice has room for."""
     lowered = message.lower()
+    # Map each known refusal, by a word in its message, to a short reason.
     for marker, reason in (
         ("not found", "not found"),
         ("outside the project", "outside the project"),
@@ -124,16 +138,32 @@ def _short_reason(message):
     ):
         if marker in lowered:
             return reason
+    # An unknown message is shown as it is.
     return message
 
 
 def _line_count(text):
+    """Number of lines in an attached text.
+
+    Parameters
+    ----------
+    text : str
+        The attached file text.
+
+    Returns
+    -------
+    int
+        The line count, a last line without a newline included; 0 for an
+        empty text.
+    """
     return text.count("\n") + 1 if text else 0
 
 
 def describe_attachments(attachments):
     """The notice under the user's message: what was attached, what was not."""
     attached, refused = [], []
+    # Sort each attachment into attached (with its line count) or refused
+    # (with its reason); the name carries the line range when one was given.
     for item in attachments:
         name = item["path"] + (f" lines {item['lines']}" if item["lines"] else "")
         if item["error"]:
@@ -141,6 +171,7 @@ def describe_attachments(attachments):
         else:
             count = _line_count(item["text"])
             attached.append(f"{name} ({count} line{'s' if count != 1 else ''})")
+    # Join the two lists into one sentence that starts with a capital letter.
     parts = []
     if attached:
         parts.append("Attached: " + ", ".join(attached))
@@ -153,6 +184,8 @@ def describe_attachments(attachments):
 def format_attachments_for_model(attachments):
     """The block added to the user's message in the request: each file's text."""
     blocks = []
+    # A read file goes in as a fenced block; a refused one as a one-line note,
+    # so the model knows the user meant it but cannot see it.
     for item in attachments:
         name = item["path"] + (f" (lines {item['lines']})" if item["lines"] else "")
         if item["error"]:

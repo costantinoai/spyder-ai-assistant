@@ -37,7 +37,10 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from spyder_ai_assistant.utils.chat_themes import get_theme_colors, parse_color_overrides
+from spyder_ai_assistant.utils.chat_themes import (
+    get_theme_colors,
+    parse_color_overrides,
+)
 from spyder_ai_assistant.utils.markdown_render import MarkdownRenderer
 from spyder_ai_assistant.utils.transcript import (
     RENDERER_APPEARANCE_KEYS,
@@ -63,7 +66,6 @@ from spyder_ai_assistant.utils.ui_tokens import (
     tint,
     transcript_theme,
 )
-
 
 # How much of the pane one bubble may occupy. The remainder is the gutter that
 # shows which side a turn belongs to; without it every turn looks alike. A
@@ -325,7 +327,9 @@ class MessageBubble(QFrame):
         if not block.text() and block.blockNumber() > 0:
             # The paragraph Qt appended: the content ends where it begins.
             content_bottom = rect.top()
-        elif block.blockFormat().lineHeightType() == QTextBlockFormat.ProportionalHeight:
+        elif (
+            block.blockFormat().lineHeightType() == QTextBlockFormat.ProportionalHeight
+        ):
             content_bottom = rect.bottom()
         else:
             # A code card keeps its natural spacing and has nothing to trim.
@@ -368,7 +372,9 @@ class MessageBubble(QFrame):
         # An error or a warning is marked on the label and on the edge, in
         # the preset's own colour for that level; everything else keeps the
         # surface's hairline and the accent.
-        alert = notice_accent(tokens, self._level) if self._level in ALERT_LEVELS else None
+        alert = (
+            notice_accent(tokens, self._level) if self._level in ALERT_LEVELS else None
+        )
         border = tint(alert, 0.55) if alert else surface.border
         self.setStyleSheet(
             "MessageBubble {"
@@ -381,7 +387,9 @@ class MessageBubble(QFrame):
         self._shadow.setYOffset(tokens.shadow_offset)
         self._shadow.setColor(QColor(0, 0, 0, tokens.shadow_alpha))
 
-        label_color = tokens.user_label if self._role == ROLE_USER else (alert or tokens.accent)
+        label_color = (
+            tokens.user_label if self._role == ROLE_USER else (alert or tokens.accent)
+        )
         self._label.setStyleSheet(
             f"color: {label_color}; font-family: '{tokens.chat_font}';"
             f" font-size: {tokens.chat_label_size}pt; letter-spacing: 1.3px;"
@@ -479,6 +487,21 @@ class MessageList(QScrollArea):
         # theme; user messages never register code blocks, so the Copy and
         # Apply indices stay with the first one.
         self._user_renderer = self._build_renderer(ROLE_USER)
+        # The messages and the streaming answer, then the scroll behaviour
+        # with its jump-to-bottom button, then the column the bubbles go in.
+        self._init_stream_state()
+        self._init_scroll_state()
+        self._build_canvas()
+        self._placeholder_row = None
+        self._show_placeholder()
+
+    def _init_stream_state(self):
+        """Start with no rows and no streaming answer, and set the render timer.
+
+        Streamed chunks are rendered in frames rather than one by one; the
+        single-shot timer schedules the next frame.
+        """
+        # The bubble rows, and the answer being streamed into its bubble.
         self._rows = []
         self._stream = StreamBuffer()
         self._stream_bubble = None
@@ -494,6 +517,8 @@ class MessageList(QScrollArea):
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self._render_stream)
 
+    def _init_scroll_state(self):
+        """Set up following the bottom, the scroll timer and the scroll button."""
         # Scroll state. ``_follow_bottom`` is the reader's intent: True while
         # they sit at the end of the conversation, False once they scroll up
         # to read. ``_programmatic_scroll`` marks moves this widget makes
@@ -507,7 +532,7 @@ class MessageList(QScrollArea):
 
         # Built before the scrollbar signals are connected: their handlers
         # position this button, and the first range change can arrive as
-        # soon as the canvas is installed below.
+        # soon as _build_canvas installs the canvas.
         self._scroll_btn = QToolButton(self)
         self._scroll_btn.setObjectName("aiChatScrollBottom")
         self._scroll_btn.setText("↓")
@@ -520,16 +545,21 @@ class MessageList(QScrollArea):
         self.verticalScrollBar().valueChanged.connect(self._on_scroll_moved)
         self.verticalScrollBar().rangeChanged.connect(self._on_scroll_range_changed)
 
+    def _build_canvas(self):
+        """Create the transparent column the bubbles are stacked in.
+
+        A stretch at the end keeps the bubbles at the top while they do not
+        fill the view.
+        """
         self._canvas = QWidget()
         self._canvas.setStyleSheet("background: transparent;")
         self._column = QVBoxLayout(self._canvas)
-        self._column.setContentsMargins(self._tokens.pad, self._tokens.pad, self._tokens.pad, self._tokens.pad)
+        self._column.setContentsMargins(
+            self._tokens.pad, self._tokens.pad, self._tokens.pad, self._tokens.pad
+        )
         self._column.setSpacing(self._tokens.bubble_spacing)
         self._column.addStretch(1)
         self.setWidget(self._canvas)
-
-        self._placeholder_row = None
-        self._show_placeholder()
 
     # --- appearance ------------------------------------------------------
     @staticmethod
@@ -576,11 +606,15 @@ class MessageList(QScrollArea):
         )
         if theme_changed:
             colors = get_theme_colors(
-                self._appearance["theme_preset"], self._appearance["is_dark"], self._overrides()
+                self._appearance["theme_preset"],
+                self._appearance["is_dark"],
+                self._overrides(),
             )
         else:
             colors = self._tokens.theme_colors
-        return build_tokens(colors, self._appearance["is_dark"], appearance=self._appearance)
+        return build_tokens(
+            colors, self._appearance["is_dark"], appearance=self._appearance
+        )
 
     def apply_tokens(self, tokens):
         """Apply tokens through the same restyling path as direct settings."""
@@ -614,7 +648,8 @@ class MessageList(QScrollArea):
         if appearance == old and tokens == self._tokens:
             return
         changes = {
-            key: appearance[key] for key in RENDERER_APPEARANCE_KEYS
+            key: appearance[key]
+            for key in RENDERER_APPEARANCE_KEYS
             if appearance[key] != old[key]
         }
         for role in (ROLE_ASSISTANT, ROLE_USER):
@@ -633,9 +668,13 @@ class MessageList(QScrollArea):
             for row in self._rows:
                 streaming = row is self._stream_row
                 source = self._stream.safe_text() if streaming else row.source
-                row.bubble.set_html(self._render_content(
-                    source, row.role, track_code_blocks=row.role == ROLE_ASSISTANT and not streaming,
-                ))
+                row.bubble.set_html(
+                    self._render_content(
+                        source,
+                        row.role,
+                        track_code_blocks=row.role == ROLE_ASSISTANT and not streaming,
+                    )
+                )
         finally:
             self._programmatic_scroll = False
         if self._follow_bottom:
@@ -666,12 +705,13 @@ class MessageList(QScrollArea):
         html = ""
         if thinking:
             html = thinking_html(
-                self._renderer, thinking, "Thought" if closed else "Thinking...",
-                self._tokens.chat_font, self._tokens.chat_font_size,
+                self._renderer,
+                thinking,
+                "Thought" if closed else "Thinking...",
+                self._tokens.chat_font,
+                self._tokens.chat_font_size,
             )
-        return html + self._render(
-            response, role, track_code_blocks=track_code_blocks
-        )
+        return html + self._render(response, role, track_code_blocks=track_code_blocks)
 
     def _show_placeholder(self):
         """Explain an empty tab, and offer prompts that start a conversation.
@@ -730,14 +770,24 @@ class MessageList(QScrollArea):
         bubble = MessageBubble(
             role, self._tokens, label=label, level=level, parent=self._canvas
         )
-        bubble.set_html(self._render_content(text, role, track_code_blocks=role == ROLE_ASSISTANT))
+        bubble.set_html(
+            self._render_content(text, role, track_code_blocks=role == ROLE_ASSISTANT)
+        )
         bubble.anchor_clicked.connect(self._on_anchor)
         row = MessageRow(bubble, role, parent=self._canvas)
         row.source = text
         self._fit_row_width(row, text)
-        # Insert before the trailing stretch so rows stay at the top.
-        self._column.insertWidget(self._column.count() - 1, row)
-        self._rows.append(row)
+        # A notice that arrives while a reply streams goes above that reply,
+        # so the reply keeps growing at the bottom; everything else goes
+        # last, before the trailing stretch that keeps rows at the top.
+        if role == ROLE_NOTICE and self._stream_row is not None:
+            column_index = self._column.indexOf(self._stream_row)
+            rows_index = self._rows.index(self._stream_row)
+        else:
+            column_index = self._column.count() - 1
+            rows_index = len(self._rows)
+        self._column.insertWidget(column_index, row)
+        self._rows.insert(rows_index, row)
         self._scroll_to_bottom()
         return bubble
 
@@ -791,9 +841,13 @@ class MessageList(QScrollArea):
     def _update_scroll_button(self):
         """Show the jump-to-end button only while the reader is scrolled up,
         and keep it in the bottom-right corner of the visible area."""
-        self._scroll_btn.setVisible(not self._follow_bottom and self.verticalScrollBar().maximum() > 0)
-        self._scroll_btn.move(self.viewport().width() - self._scroll_btn.width() - 10,
-                              self.viewport().height() - self._scroll_btn.height() - 10)
+        self._scroll_btn.setVisible(
+            not self._follow_bottom and self.verticalScrollBar().maximum() > 0
+        )
+        self._scroll_btn.move(
+            self.viewport().width() - self._scroll_btn.width() - 10,
+            self.viewport().height() - self._scroll_btn.height() - 10,
+        )
         self._scroll_btn.raise_()
 
     def _on_scroll_to_bottom_clicked(self):
@@ -846,7 +900,9 @@ class MessageList(QScrollArea):
         if elapsed_ms >= self._stream_interval_ms:
             self._render_stream()
         elif not self._render_timer.isActive():
-            self._render_timer.start(max(1, math.ceil(self._stream_interval_ms - elapsed_ms)))
+            self._render_timer.start(
+                max(1, math.ceil(self._stream_interval_ms - elapsed_ms))
+            )
 
     def _render_stream(self):
         """Draw one stream frame and decide how long to wait for the next.
@@ -884,7 +940,9 @@ class MessageList(QScrollArea):
             return
         self._stream_row.source = final
         self._fit_row_width(self._stream_row, final)
-        self._stream_bubble.set_html(self._render_content(final, ROLE_ASSISTANT, track_code_blocks=True))
+        self._stream_bubble.set_html(
+            self._render_content(final, ROLE_ASSISTANT, track_code_blocks=True)
+        )
         self._stream_bubble = None
         self._stream_row = None
         self._stream_dirty = False
@@ -910,9 +968,7 @@ class MessageList(QScrollArea):
 
     def _append_notice(self, level, message):
         """Add a message from the assistant itself, labelled by its level."""
-        return self._add_bubble(
-            ROLE_NOTICE, message, label=level.upper(), level=level
-        )
+        return self._add_bubble(ROLE_NOTICE, message, label=level.upper(), level=level)
 
     def append_error(self, message):
         """Tell the reader something failed."""
@@ -945,6 +1001,8 @@ class MessageList(QScrollArea):
             self._stream_dirty = False
             self._stream.clear()
             self._renderer.clear_code_blocks()
+            # Highlighted code belongs to the conversation that is gone.
+            self._renderer.clear_highlight_cache()
             # An emptied tab is an empty tab: the guidance comes back rather
             # than leaving a blank pane behind.
             self._show_placeholder()
@@ -975,9 +1033,7 @@ class MessageList(QScrollArea):
         conversation, and a caller asking for the transcript should not have
         to filter it out.
         """
-        return "\n".join(
-            row.bubble.plain_text() for row in self._rows
-        )
+        return "\n".join(row.bubble.plain_text() for row in self._rows)
 
     # --- code actions -----------------------------------------------------
     def last_code_block(self):
@@ -1000,7 +1056,8 @@ class MessageList(QScrollArea):
         from the message text, and only a web link is opened.
         """
         return dispatch_anchor(
-            url, self._renderer.code_blocks,
+            url,
+            self._renderer.code_blocks,
             QGuiApplication.clipboard().setText,
             self.sig_apply_code_requested.emit,
             self.sig_starter_action.emit,

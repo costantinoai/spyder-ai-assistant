@@ -28,10 +28,10 @@ import os
 from spyder_ai_assistant.utils.chat_persistence import current_timestamp
 from spyder_ai_assistant.utils.skill_library import INSTALL_SOURCE_LABEL
 
-
 logger = logging.getLogger(__name__)
 
 
+# Name and format version of the global enrolment file.
 SKILL_ENROLMENT_FILENAME = "spyder-ai-assistant-skills.json"
 SKILL_ENROLMENT_STATE_VERSION = 1
 
@@ -52,7 +52,13 @@ def default_enrolment_path():
 
     Mirrors ``utils.logging``'s fallback so the function still answers when
     Spyder is not importable (tests, tooling).
+
+    Returns
+    -------
+    str
+        The file's path in Spyder's configuration folder.
     """
+    # Spyder's own config folder; without Spyder, its usual location.
     try:
         from spyder.config.base import get_conf_path
 
@@ -75,7 +81,19 @@ def load_enrolment_state(path=None):
     way, loudly in the log: the alternative is refusing to list skills at all
     because a JSON file got truncated, and the cost of starting over is one
     review pass, not lost work.
+
+    Parameters
+    ----------
+    path : str or None
+        The enrolment file; None means the global default.
+
+    Returns
+    -------
+    dict
+        The normalized enrolment state.
     """
+    # A missing file is the first run; any other failure is logged and
+    # treated as empty.
     target = path or default_enrolment_path()
     try:
         with open(target, "r", encoding="utf-8") as handle:
@@ -94,7 +112,19 @@ def load_enrolment_state(path=None):
 
 
 def _normalize_enrolment_state(loaded):
-    """Return a well-formed state mapping from whatever was on disk."""
+    """Return a well-formed state mapping from whatever was on disk.
+
+    Parameters
+    ----------
+    loaded : object
+        The parsed JSON, of any shape.
+
+    Returns
+    -------
+    dict
+        ``version`` and a ``skills`` mapping of key to decision.
+    """
+    # Anything not shaped like the enrolment file counts as no decisions.
     if not isinstance(loaded, dict):
         return empty_enrolment_state()
 
@@ -102,6 +132,7 @@ def _normalize_enrolment_state(loaded):
     if not isinstance(entries, dict):
         return empty_enrolment_state()
 
+    # Keep only well-formed entries with a known state, as clean strings.
     skills = {}
     for key, entry in entries.items():
         if not isinstance(entry, dict):
@@ -128,7 +159,20 @@ def save_enrolment_state(state, path=None):
     Atomic for the same reason the chat session state is: the file is rewritten
     on every review pass, and a truncated write would cost the user their
     whole collection.
+
+    Parameters
+    ----------
+    state : dict
+        The enrolment state to write.
+    path : str or None
+        The enrolment file; None means the global default.
+
+    Returns
+    -------
+    bool
+        True when the file was written.
     """
+    # Write a temporary file first and rename it over the target.
     target = path or default_enrolment_path()
     normalized = _normalize_enrolment_state(state or {})
     temp_path = f"{target}.tmp"
@@ -150,12 +194,20 @@ def skill_key(record):
 
     The resolved directory, so a symlinked skill keeps one identity no matter
     which root it was reached through.
+
+    Parameters
+    ----------
+    record : dict or None
+        A skill record.
+
+    Returns
+    -------
+    str
+        The skill's resolved folder, or "" without a record.
     """
     if not record:
         return ""
-    return str(
-        record.get("resolved_directory") or record.get("directory") or ""
-    )
+    return str(record.get("resolved_directory") or record.get("directory") or "")
 
 
 def is_auto_enrolled(record):
@@ -163,6 +215,16 @@ def is_auto_enrolled(record):
 
     Only the directory this plugin installs into: putting a skill there is
     already the user saying yes.
+
+    Parameters
+    ----------
+    record : dict or None
+        A skill record.
+
+    Returns
+    -------
+    bool
+        True for skills in this plugin's own install folder.
     """
     return (record or {}).get("source_label") == INSTALL_SOURCE_LABEL
 
@@ -180,6 +242,8 @@ def classify_skills(skills, state):
         appears in exactly one list, and order is preserved from discovery so
         precedence stays visible in the UI.
     """
+    # One pass over the skills in discovery order; this plugin's own skills
+    # are enrolled without a record, the rest by their stored decision.
     entries = (state or {}).get("skills", {})
     grouped = {"enrolled": [], "new": [], "declined": []}
 
@@ -198,25 +262,37 @@ def classify_skills(skills, state):
     return grouped
 
 
-def enrolled_skills(skills, state):
-    """Return just the invocable skills, in discovery order.
-
-    The one function the ``/`` popup and the prompt builder need, so neither
-    has to know how the grouping works.
-    """
-    return classify_skills(skills, state)["enrolled"]
-
-
 def record_decision(state, record, decision):
     """Record one enrol/decline decision. Returns the updated state.
 
     The state mapping is copied rather than mutated in place so a caller can
     build up a review pass and only then save, and so a failed save leaves the
     in-memory state matching the file.
+
+    Parameters
+    ----------
+    state : dict
+        The current enrolment state.
+    record : dict
+        The skill decided about.
+    decision : str
+        ``STATE_ENROLLED`` or ``STATE_DECLINED``.
+
+    Returns
+    -------
+    dict
+        The updated state; the input when the record has no key.
+
+    Raises
+    ------
+    ValueError
+        When ``decision`` is not a known state.
     """
+    # Unknown decisions are a programming error, not user input.
     if decision not in _VALID_STATES:
         raise ValueError(f"Unknown skill decision: {decision!r}")
 
+    # A record without a folder cannot be keyed, so nothing is stored.
     key = skill_key(record)
     if not key:
         return state or empty_enrolment_state()
@@ -244,23 +320,24 @@ def record_decisions(state, records, decision):
     The review pass enrols or ignores a batch, and doing that through one
     function keeps the "copy, update, save once" shape rather than saving the
     file per row.
+
+    Parameters
+    ----------
+    state : dict
+        The current enrolment state.
+    records : iterable of dict
+        The skills decided about.
+    decision : str
+        ``STATE_ENROLLED`` or ``STATE_DECLINED``.
+
+    Returns
+    -------
+    dict
+        The updated state.
     """
     updated = _normalize_enrolment_state(state or {})
     for record in records or ():
         updated = record_decision(updated, record, decision)
-    return updated
-
-
-def forget_skill(state, record):
-    """Drop a skill's decision so it is offered again. Returns new state.
-
-    Used by the Manage Skills dialog's reset, not by discovery: a skill whose
-    directory has merely gone missing keeps its record, so that reconnecting an
-    external drive or reopening a project does not re-ask about skills the user
-    already judged.
-    """
-    updated = _normalize_enrolment_state(state or {})
-    updated["skills"].pop(skill_key(record), None)
     return updated
 
 
@@ -270,7 +347,18 @@ def describe_collection(grouped):
     Phrased for a person: the banner is the only place the user learns that
     skills were found at all, so the wording lives next to the counting rather
     than being assembled in the widget.
+
+    Parameters
+    ----------
+    grouped : dict
+        The result of :func:`classify_skills`.
+
+    Returns
+    -------
+    str
+        The banner line, or "" when no new skill was found.
     """
+    # Only new skills are announced; one is named, several are counted.
     new_count = len(grouped.get("new", ()))
     if not new_count:
         return ""

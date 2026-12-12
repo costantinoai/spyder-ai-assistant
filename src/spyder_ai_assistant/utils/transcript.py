@@ -24,10 +24,14 @@ STREAM_RENDER_INTERVAL_MS = 33
 # is capped so that even a very long reply visibly moves twice a second.
 STREAM_FRAME_COST_FACTOR = 4
 STREAM_RENDER_INTERVAL_MAX_MS = 500
+# How close to the bottom (in pixels) still counts as "following" the stream.
 SCROLL_BOTTOM_THRESHOLD_PX = 30
+# The appearance settings that change how the Markdown renderer draws code.
 RENDERER_APPEARANCE_KEYS = (
-    "code_font_family", "code_font_size",
-    "pygments_style_dark", "pygments_style_light",
+    "code_font_family",
+    "code_font_size",
+    "pygments_style_dark",
+    "pygments_style_light",
 )
 # Who a message is from. A notice is the assistant speaking about itself
 # (an error, a tool that ran), so it sits on the assistant's side.
@@ -40,6 +44,8 @@ ROLE_NOTICE = "notice"
 # desktop would hand to another program.
 WEB_LINK_SCHEMES = ("http", "https")
 
+# The suggestions an empty chat offers: the button label, then the message
+# that a click sends.
 STARTER_ACTIONS = (
     ("Explain this file", "Explain what the open file does."),
     ("Find a bug", "Review the open file and point out likely bugs."),
@@ -60,11 +66,13 @@ def replay_messages(display, messages):
     for message in messages or []:
         role = message.get("role")
         content = message.get("content", "")
+        # The user's own message, then what its mentions attached.
         if role == ROLE_USER:
             display.append_user_message(content)
             # What the message's @ mentions attached, as shown when it was sent.
             if message.get("attachments"):
                 display.append_info(describe_attachments(message["attachments"]))
+        # A reply: its notices first, then its text when it has any.
         elif role == ROLE_ASSISTANT:
             for notice in message.get("notices") or []:
                 _NOTICE_DRAWERS[notice["level"]](display, notice["text"])
@@ -87,6 +95,7 @@ def next_stream_interval_ms(last_frame_cost_ms):
     proportion to its cost, up to the cap, so rendering never takes more
     than a fixed share of the interface thread's time.
     """
+    # Clamp the cost-scaled wait between the base cadence and the cap.
     return min(
         STREAM_RENDER_INTERVAL_MAX_MS,
         max(STREAM_RENDER_INTERVAL_MS, last_frame_cost_ms * STREAM_FRAME_COST_FACTOR),
@@ -101,9 +110,13 @@ def resolve_appearance(values=None):
     override is serialized before using the configuration normalizer.
     """
     values = dict(values or {})
+    # The configuration stores colour overrides as JSON text; convert a dict
+    # to that form so both routes go through the same normalizer.
     overrides = values.get("theme_color_overrides")
     if isinstance(overrides, dict):
         values["theme_color_overrides"] = json.dumps(overrides, sort_keys=True)
+    # Normalize through the settings schema, then keep only appearance keys
+    # plus the light/dark flag, which is not a stored setting.
     settings = AssistantSettings.from_mapping(values)
     result = {key: getattr(settings, key) for key in ASSISTANT_APPEARANCE_KEYS}
     result["is_dark"] = bool(values.get("is_dark", False))
@@ -118,17 +131,22 @@ def split_thinking(text):
     apply to the editor.
     """
     text = text or ""
+    # No leading tag: the whole text is the answer.
     if not text.lstrip().startswith("<think>"):
         return "", text, False
     start = text.index("<think>") + len("<think>")
     end = text.find("</think>", start)
+    # Still thinking: everything after the tag is reasoning so far.
     if end < 0:
         return text[start:], "", False
-    return text[start:end], text[end + len("</think>"):].lstrip("\n"), True
+    # Closed: reasoning between the tags, the answer after the closing tag.
+    return text[start:end], text[end + len("</think>") :].lstrip("\n"), True
 
 
 def thinking_html(renderer, text, label, font_family, font_size):
     """Render reasoning without registering Copy/Apply code blocks."""
+    # Reasoning is drawn one point smaller and in italics, in a box with a
+    # side bar, so it reads as secondary to the answer.
     theme = renderer.theme
     size = max(7, font_size - 1)
     return (
@@ -136,10 +154,10 @@ def thinking_html(renderer, text, label, font_family, font_size):
         ' style="margin-top:6px; margin-bottom:2px;">'
         f'<tr><td style="background-color:{theme["thinking_bg"]};'
         f' color:{theme["thinking_text"]}; font-family:{font_family};'
-        f' font-size:{size}pt; font-style:italic;'
+        f" font-size:{size}pt; font-style:italic;"
         f' border-left:3px solid {theme["thinking_border"]};">'
         f'<b style="font-style:normal; font-size:{max(7, size - 1)}pt;">'
-        f'{label}</b><br>{renderer.render(text)}</td></tr></table>'
+        f"{label}</b><br>{renderer.render(text)}</td></tr></table>"
     )
 
 
@@ -153,6 +171,7 @@ def index_from_authority(host):
     number they encode; anything else is not an index and passes through
     for the caller to reject.
     """
+    # Fold four numeric labels back into one base-256 number.
     labels = host.split(".")
     if len(labels) == 4 and all(label.isdigit() for label in labels):
         value = 0
@@ -162,6 +181,7 @@ def index_from_authority(host):
     return host
 
 
+# A line that opens or closes a fenced code block, indentation allowed.
 _FENCE_LINE_RE = re.compile(r"^[ \t]*```", re.MULTILINE)
 
 
@@ -185,10 +205,12 @@ def split_anchor(url):
     route recovers the index Qt rewrote (see ``index_from_authority``). An
     anchor spelled ``apply:1`` keeps its payload in the path instead.
     """
+    # Plain string: split at the first colon and drop any leading slashes.
     if isinstance(url, str):
         scheme, _, rest = url.partition(":")
         return scheme.lower(), rest.lstrip("/")
     scheme = url.scheme().lower()
+    # QUrl: "apply:1" keeps the index in the path, "apply://1" in the host.
     payload = url.path().lstrip("/")
     if not payload:
         payload = index_from_authority(url.host())
@@ -202,6 +224,7 @@ def open_web_link(url):
     anchors are mostly actions (Copy, Apply). A web link therefore has to be
     opened here, and only a web link: any other scheme is left alone.
     """
+    # Refuse every scheme but http(s), so model output cannot open files.
     target = QUrl(url) if isinstance(url, str) else url
     if target.scheme().lower() not in WEB_LINK_SCHEMES:
         return False
@@ -210,14 +233,35 @@ def open_web_link(url):
 
 
 def dispatch_anchor(url, blocks, copy_code, apply_code, starter_action):
-    """Run one transcript action; report whether the anchor belongs to us."""
+    """Run one transcript action; report whether the anchor belongs to us.
+
+    Parameters
+    ----------
+    url : QUrl or str
+        The clicked or activated anchor.
+    blocks : sequence of str
+        The conversation's code blocks, by index.
+    copy_code, apply_code : callable
+        Called with one code block for the Copy and Apply actions.
+    starter_action : callable
+        Called with the message text of a starter suggestion.
+
+    Returns
+    -------
+    bool
+        True when the anchor is one of our action schemes (even if its index
+        is invalid), False when the caller should handle it.
+    """
     scheme, payload = split_anchor(url)
+    # Anchors of other schemes (web links) are left to the caller.
     if scheme not in ("copy", "apply", "starter"):
         return False
+    # A malformed index is ours but does nothing.
     try:
         index = int(payload)
     except (TypeError, ValueError):
         return True
+    # Run the action only for an index inside its list.
     if scheme == "starter":
         if 0 <= index < len(STARTER_ACTIONS):
             starter_action(STARTER_ACTIONS[index][1])

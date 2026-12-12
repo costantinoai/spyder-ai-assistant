@@ -220,38 +220,39 @@ Action prompts support `{filename}` and `{code}` placeholders.
 Settings changes propagate immediately through Spyder's `@on_conf_change`
 decorator system:
 
-- **Appearance keys** -> `plugin._propagate_appearance_setting()` ->
-  `ChatWidget.update_all_display_appearance()` -> each `ChatDisplay.update_appearance()`
+- **Appearance keys** -> `plugin.on_appearance_option_changed()` collects a burst ->
+  `plugin._flush_appearance_settings()` -> `ChatWidget.update_all_display_appearance()`
+  -> each tab's `MessageList.update_appearance()`
 - **Behavior keys** -> `GhostTextManager.update_timing()` on each editor's manager
 - **Completion keys** -> `_sync_completion_provider_settings()` on the completion provider
 - **Provider keys** -> `_refresh_chat_provider_settings()` -> model rediscovery
 
-## ChatDisplay Styling System
+## Transcript Styling System
 
-The chat display renders messages as HTML in a `QTextEdit`. All styling uses
-inline CSS (Qt's HTML renderer does not support external stylesheets or CSS classes).
+Each message is its own widget (`MessageList` in `widgets/message_bubble.py`):
+a frame carrying the bubble's gradient, hairline, radius, shadow, alignment and
+width, with the markdown rendered inside it by `MarkdownRenderer`
+(`utils/markdown_render.py`) as inline-styled HTML.
 
-### Theme Detection
+### Theme and tokens
 
-On construction, `ChatDisplay` checks the widget's background luminance
-(`bg.lightness() < 128`) to select either `_DARK_THEME` or `_LIGHT_THEME` —
-dictionaries mapping semantic color names to hex values.
+`ChatWidget._rebuild_ui_theme()` resolves the appearance settings, picks the
+preset's dark or light colours (`chat_themes.get_theme_colors`, with the user's
+colour overrides on top) and builds the design tokens (`ui_tokens.build_tokens`):
+surfaces solved for contrast, typography, radius and spacing. The same tokens
+style the pane (`ui_stylesheet.pane_stylesheet`) and every transcript
+(`MessageList.apply_tokens`), so a theme or font change restyles open
+conversations in place.
 
-### Configurable Values
+### Configurable values
 
-The following values are stored as instance attributes on `ChatDisplay` and
-read during HTML generation:
-
-- `_font_family`, `_font_size`, `_line_height` — message body typography
-- `_code_font_family`, `_code_font_size` — code block and inline code typography
-- `_pygments_style_dark`, `_pygments_style_light` — Pygments syntax highlighting styles
-- `_bubble_padding`, `_bubble_border_radius`, `_bubble_spacing` — bubble geometry
-
-These are initialized to defaults matching the original hardcoded values and can
-be updated at runtime via `update_appearance(**kwargs)`.
+Font family, size and line height, the code font and its size, the Pygments
+styles for dark and light, and the bubble padding, radius and spacing come
+from the Appearance settings and reach the transcript through
+`update_appearance(**kwargs)`.
 
 ### Ghost Text Styling
 
-Ghost text colors (foreground, background, underline) are theme-aware but
-currently not user-configurable. They use amber/beige tones for visibility
-against both dark and light editor backgrounds.
+Inline suggestions follow the assistant theme's accent colour, supplied to
+each editor's ghost-text manager as a palette callable so a theme change
+reaches editors that are already open. Without it, a built-in amber is used.

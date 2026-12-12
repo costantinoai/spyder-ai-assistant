@@ -56,7 +56,9 @@
 - **Claude Code and Codex in the chat.** When installed they appear in the
   model list and answer with your own login. Answer-only: Claude Code runs
   with every tool off; Codex in a bubblewrap sandbox that hides the home
-  folder, and is not offered without bubblewrap
+  folder, and is not offered without bubblewrap. They are chosen only by
+  name: when the stored chat model is gone, a local model is picked, never
+  an agent
 - **@ file mentions** (issue #4). Type @ in the chat box to pick a project
   file (open files first); its text goes to the model with the message, and
   a notice under the message says what was attached or why not. Ctrl+Shift+M
@@ -104,6 +106,12 @@
 
 ### Fixed
 
+- Deleting a saved chat that is not open was refused ("Stop the active
+  response") whenever nothing was generating.
+- A notice that arrived while a reply was streaming appeared below the
+  reply still being written; it now appears above it.
+- Clearing a tab kept the highlighted code of the old conversation in
+  memory.
 - A chat request to an Ollama server that stopped answering hung until Stop;
   the client now gives up after 5 s without a connection and 300 s without a
   piece of the answer.

@@ -10,13 +10,13 @@ from __future__ import annotations
 import json
 import re
 
-from spyder_ai_assistant.utils.project_tools import PROJECT_TOOL_NAMES
 from spyder_ai_assistant.utils.runtime_context import (
     format_runtime_shell,
     format_runtime_variable,
 )
 from spyder_ai_assistant.utils.tool_protocol import (
     PROJECT_EDIT_TOOL_NAMES,
+    PROJECT_TOOL_NAMES,
     RUNTIME_TOOL_NAMES,
     SKILL_TOOL_NAMES,
     is_project_tool,
@@ -29,7 +29,10 @@ from spyder_ai_assistant.utils.tool_protocol import (
     TOOL_RUNTIME_STATUS,
 )
 
+# The XML-like tag that wraps a tool request in a model reply.
 RUNTIME_REQUEST_TAG = "spyder-runtime-request"
+# Upper bound on tool round trips in one chat turn, so a model that keeps
+# asking cannot loop forever.
 MAX_RUNTIME_TOOL_CALLS_PER_TURN = 4
 
 # Every tool the chat model may request through the request block. The
@@ -40,19 +43,31 @@ MAX_RUNTIME_TOOL_CALLS_PER_TURN = 4
 # has to accept the name. Whether the model is told about it, and whether a
 # request for it is honoured, both follow the setting.
 REQUESTABLE_TOOL_NAMES = (
-    RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES
-    + PROJECT_EDIT_TOOL_NAMES
+    RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES + PROJECT_EDIT_TOOL_NAMES
 )
 
+# A whole reply that is exactly one request block with a JSON object inside;
+# DOTALL lets the JSON span several lines.
 _REQUEST_RE = re.compile(
     rf"^\s*<{RUNTIME_REQUEST_TAG}>\s*(\{{.*\}})\s*</{RUNTIME_REQUEST_TAG}>\s*$",
     re.DOTALL,
 )
+# Any opening or closing request tag, used to tell a (possibly malformed)
+# request apart from an ordinary answer.
 _TAG_RE = re.compile(rf"</?{RUNTIME_REQUEST_TAG}>")
 
 
 def build_project_tools_instructions():
-    """Return the system-prompt section describing project file/git tools."""
+    """Return the system-prompt section describing project file/git tools.
+
+    Returns
+    -------
+    str
+        The instruction text: the tool list, one example request and the
+        arguments of each tool.
+    """
+    # List every project tool, then show one complete request the model
+    # can copy.
     tool_names = "\n".join(f"- {tool_name}" for tool_name in PROJECT_TOOL_NAMES)
     example = (
         f"<{RUNTIME_REQUEST_TAG}>\n"
@@ -85,6 +100,8 @@ def build_project_edit_instructions():
     things that make a proposal fail spelled out, because each failure
     costs a whole round trip.
     """
+    # One concrete request, with escaped newlines, because malformed JSON is
+    # the most common way a proposal fails.
     example = (
         f"<{RUNTIME_REQUEST_TAG}>\n"
         '{"tool":"project.propose_edit","args":{"path":"src/app.py",'
@@ -103,7 +120,7 @@ def build_project_edit_instructions():
         "- To create a new file, send an empty `old_text` and the whole "
         "file as `new_text`.\n"
         "- The request is JSON: write newlines inside the strings as \\n "
-        "and double quotes as \\\".\n"
+        'and double quotes as \\".\n'
         "The user is shown the change and decides. Nothing is written "
         "unless they approve it, and they may approve only part of it; you "
         "are told the outcome. Propose one edit per request, read a file "
@@ -112,20 +129,36 @@ def build_project_edit_instructions():
     )
 
 
-def build_runtime_bridge_instructions(include_project_tools=True,
-                                      include_project_edits=False):
+def build_runtime_bridge_instructions(
+    include_project_tools=True, include_project_edits=False
+):
     """Return the internal system-prompt instructions for runtime access.
 
     ``include_project_edits`` adds the section about proposing file edits.
     It is off unless the caller asks: a model that is never told the tool
     exists does not ask for it, which is what "switched off" should mean.
+
+    Parameters
+    ----------
+    include_project_tools : bool
+        Append the read-only project file/git tools section.
+    include_project_edits : bool
+        Append the section about proposing file edits.
+
+    Returns
+    -------
+    str
+        The full instruction text for the system prompt.
     """
+    # The runtime tool list and one example request block.
     tool_names = "\n".join(f"- {tool_name}" for tool_name in RUNTIME_TOOL_NAMES)
     example = (
         f"<{RUNTIME_REQUEST_TAG}>\n"
         '{"tool":"runtime.inspect_variable","args":{"name":"df"}}\n'
         f"</{RUNTIME_REQUEST_TAG}>"
     )
+    # The runtime rules come first; the optional project sections are
+    # appended after a blank line when they are switched on.
     return (
         "Live Spyder runtime access is available when needed.\n"
         "Do not assume current variable values, console output, or kernel "
@@ -169,55 +202,59 @@ def parse_runtime_request(text):
     Returns ``None`` when the response is a normal assistant answer.
     Returns a dict with ``valid`` plus either ``tool``/``args`` or ``error``
     when the response appears to be a runtime request block.
+
+    Parameters
+    ----------
+    text : str or None
+        The full assistant reply.
+
+    Returns
+    -------
+    dict or None
+        ``None`` for a normal answer, otherwise the parse result described
+        above, always with ``raw_text`` holding the stripped reply.
     """
+    # An empty reply is not a request.
     stripped = (text or "").strip()
     if not stripped:
         return None
 
+    # No request tag anywhere: an ordinary answer.
     if not _TAG_RE.search(stripped):
         return None
 
+    # A tag is present, so the reply must be exactly one well-formed block;
+    # anything else is reported back to the model as an invalid request.
     match = _REQUEST_RE.fullmatch(stripped)
     if not match:
-        return {
-            "valid": False,
-            "error": (
-                "Runtime requests must be the only content in the assistant "
-                "message and must use valid JSON inside the request block."
-            ),
-            "raw_text": stripped,
-        }
+        return _invalid_request(
+            "Runtime requests must be the only content in the assistant "
+            "message and must use valid JSON inside the request block.",
+            stripped,
+        )
 
+    # The block content must be valid JSON.
     try:
         payload = json.loads(match.group(1))
     except json.JSONDecodeError as error:
-        return {
-            "valid": False,
-            "error": f"Invalid runtime request JSON: {error}",
-            "raw_text": stripped,
-        }
+        return _invalid_request(f"Invalid runtime request JSON: {error}", stripped)
 
     tool = payload.get("tool")
     args = payload.get("args", {})
 
+    # Only tools the frontend knows how to answer are accepted.
     if tool not in REQUESTABLE_TOOL_NAMES:
-        return {
-            "valid": False,
-            "error": (
-                f"Unsupported tool: {tool!r}. "
-                f"Allowed tools: {', '.join(REQUESTABLE_TOOL_NAMES)}"
-            ),
-            "raw_text": stripped,
-        }
+        return _invalid_request(
+            f"Unsupported tool: {tool!r}. "
+            f"Allowed tools: {', '.join(REQUESTABLE_TOOL_NAMES)}",
+            stripped,
+        )
 
+    # A null ``args`` means "no arguments"; any other non-object is invalid.
     if args is None:
         args = {}
     if not isinstance(args, dict):
-        return {
-            "valid": False,
-            "error": "Runtime request args must be a JSON object.",
-            "raw_text": stripped,
-        }
+        return _invalid_request("Runtime request args must be a JSON object.", stripped)
 
     return {
         "valid": True,
@@ -227,8 +264,65 @@ def parse_runtime_request(text):
     }
 
 
+# Optional result fields copied into the observation header, in display
+# order, as (result key, label shown to the model). Only fields with a
+# truthy value are written, so the model is not shown empty metadata.
+_OBSERVATION_METADATA_FIELDS = (
+    ("source", "source"),
+    ("shell_status", "shell status"),
+    ("shell_label", "shell"),
+    ("shell_id", "shell id"),
+    ("active_shell_label", "active shell"),
+    ("target_shell_label", "target shell"),
+    ("shell_detail", "shell detail"),
+    ("working_directory", "cwd"),
+    ("last_refreshed_at", "last refreshed"),
+    ("query_note", "note"),
+    ("error", "error"),
+)
+
+
+def _invalid_request(error, raw_text):
+    """Return the parse result for a request block that cannot be served.
+
+    Parameters
+    ----------
+    error : str
+        What is wrong, worded for the model so it can correct the request.
+    raw_text : str
+        The stripped reply that was parsed.
+
+    Returns
+    -------
+    dict
+        ``{"valid": False, "error": error, "raw_text": raw_text}``.
+    """
+    return {
+        "valid": False,
+        "error": error,
+        "raw_text": raw_text,
+    }
+
+
 def format_runtime_observation(request, result):
-    """Format one runtime-tool result as a hidden follow-up user message."""
+    """Format one runtime-tool result as a hidden follow-up user message.
+
+    Parameters
+    ----------
+    request : dict
+        The parsed request the model sent; its ``tool`` is used when the
+        result does not name one.
+    result : dict
+        The tool result from the runtime or project service.
+
+    Returns
+    -------
+    str
+        The observation text: a header, the optional metadata lines, the
+        tool payload between ``[data]`` markers, and a closing instruction.
+    """
+    # The header names the tool and whether it succeeded, so the model can
+    # tell a failed lookup from an empty one.
     tool = result.get("tool") or request.get("tool", "runtime.unknown")
     lines = [
         "[Spyder Runtime Observation]",
@@ -236,50 +330,11 @@ def format_runtime_observation(request, result):
         f"ok: {str(bool(result.get('ok', False))).lower()}",
     ]
 
-    source = result.get("source")
-    if source:
-        lines.append(f"source: {source}")
+    # Then the shell and freshness metadata that the result carries.
+    lines.extend(_format_observation_metadata(result))
 
-    shell_status = result.get("shell_status")
-    if shell_status:
-        lines.append(f"shell status: {shell_status}")
-
-    shell_label = result.get("shell_label")
-    if shell_label:
-        lines.append(f"shell: {shell_label}")
-
-    shell_id = result.get("shell_id")
-    if shell_id:
-        lines.append(f"shell id: {shell_id}")
-
-    active_shell_label = result.get("active_shell_label")
-    if active_shell_label:
-        lines.append(f"active shell: {active_shell_label}")
-
-    target_shell_label = result.get("target_shell_label")
-    if target_shell_label:
-        lines.append(f"target shell: {target_shell_label}")
-
-    shell_detail = result.get("shell_detail")
-    if shell_detail:
-        lines.append(f"shell detail: {shell_detail}")
-
-    working_directory = result.get("working_directory")
-    if working_directory:
-        lines.append(f"cwd: {working_directory}")
-
-    last_refreshed = result.get("last_refreshed_at")
-    if last_refreshed:
-        lines.append(f"last refreshed: {last_refreshed}")
-
-    query_note = result.get("query_note")
-    if query_note:
-        lines.append(f"note: {query_note}")
-
-    error = result.get("error")
-    if error:
-        lines.append(f"error: {error}")
-
+    # The tool-specific data goes between explicit markers so the model sees
+    # where the observed data starts and ends.
     payload = result.get("payload") or {}
     payload_lines = _format_payload(tool, payload)
     if payload_lines:
@@ -287,6 +342,7 @@ def format_runtime_observation(request, result):
         lines.extend(payload_lines)
         lines.append("[end data]")
 
+    # Close with the instruction that keeps the request loop going.
     lines.append(
         "Continue helping the user. If more live runtime data is required, "
         "request one more runtime tool. Otherwise answer normally."
@@ -294,34 +350,93 @@ def format_runtime_observation(request, result):
     return "\n".join(lines)
 
 
+def _format_observation_metadata(result):
+    """Return the ``label: value`` lines for the result's metadata fields.
+
+    Parameters
+    ----------
+    result : dict
+        The tool result.
+
+    Returns
+    -------
+    list of str
+        One line per field of ``_OBSERVATION_METADATA_FIELDS`` that has a
+        truthy value in ``result``, in that order.
+    """
+    lines = []
+    # Skip missing or empty fields: they carry nothing for the model.
+    for key, label in _OBSERVATION_METADATA_FIELDS:
+        value = result.get(key)
+        if value:
+            lines.append(f"{label}: {value}")
+    return lines
+
+
 def _format_project_payload(payload):
-    """Render project/git payloads: scalars inline, multi-line text as blocks."""
+    """Render project/git payloads: scalars inline, multi-line text as blocks.
+
+    Parameters
+    ----------
+    payload : dict or None
+        The payload of a project or git tool result.
+
+    Returns
+    -------
+    list of str
+        The rendered lines, in the payload's key order.
+    """
     lines = []
     for key, value in (payload or {}).items():
+        # Lists (files, matches, commits) get a count header and one
+        # indented line per entry; dict entries show every field.
         if isinstance(value, list):
             lines.append(f"{key} ({len(value)}):")
             for item in value:
                 if isinstance(item, dict):
-                    lines.append("  " + " | ".join(f"{k}: {v}" for k, v in item.items()))
+                    lines.append(
+                        "  " + " | ".join(f"{k}: {v}" for k, v in item.items())
+                    )
                 else:
                     lines.append(f"  {item}")
+        # Multi-line text (file content, diffs) is kept as a block under
+        # its key so its own line structure survives.
         elif isinstance(value, str) and "\n" in value:
             lines.append(f"{key}:")
             lines.extend(value.split("\n"))
+        # Everything else is a plain scalar on one line.
         else:
             lines.append(f"{key}: {value}")
     return lines
 
 
 def _format_payload(tool, payload):
+    """Render a tool's payload as observation lines, chosen by tool name.
+
+    Parameters
+    ----------
+    tool : str
+        The tool name the result belongs to.
+    payload : dict
+        The payload of the tool result.
+
+    Returns
+    -------
+    list of str
+        The data lines for the observation; may be empty.
+    """
+    # Project and git tools share one generic renderer.
     if is_project_tool(tool):
         return _format_project_payload(payload)
+    # Status is a flat mapping whose ``stale`` flag is shown as true/false.
     if tool == TOOL_RUNTIME_STATUS:
         return _format_simple_mapping(payload, ("stale",))
 
     if tool == TOOL_RUNTIME_LIST_SHELLS:
         return _format_shells_payload(payload)
 
+    # The latest error shows a short summary first (exception and up to
+    # three frames), then the full traceback text.
     if tool == TOOL_RUNTIME_GET_LATEST_ERROR:
         latest_error = payload.get("latest_error", "")
         summary = payload.get("summary") or {}
@@ -333,6 +448,8 @@ def _format_payload(tool, payload):
                 lines.append(f"exception: {exception_type}: {exception_message}")
             else:
                 lines.append(f"exception: {exception_type}")
+        # Only the first three frames: enough to locate the error without
+        # repeating the whole traceback that follows.
         for frame in summary.get("frames", [])[:3]:
             lines.append(
                 "frame: "
@@ -341,12 +458,15 @@ def _format_payload(tool, payload):
             )
             if frame.get("code"):
                 lines.append(f"code: {frame['code']}")
+        # Say so explicitly when there is no traceback, so the model does not
+        # read silence as missing data.
         if not latest_error:
             lines.append("No latest error is available.")
             return lines
         lines.append(latest_error)
         return lines
 
+    # The console tail is one text block, or an explicit "nothing" line.
     if tool == TOOL_RUNTIME_GET_CONSOLE_TAIL:
         console_output = payload.get("console_output", "")
         if not console_output:
@@ -359,15 +479,30 @@ def _format_payload(tool, payload):
     if tool in {TOOL_RUNTIME_INSPECT_VARIABLE, TOOL_RUNTIME_INSPECT_VARIABLES}:
         return _format_inspect_payload(payload)
 
+    # Any other tool: show its non-empty fields as they are.
     return _format_simple_mapping(payload, ())
 
 
 def _format_variables_payload(payload):
+    """Render the variable list of ``runtime.list_variables``.
+
+    Parameters
+    ----------
+    payload : dict
+        Holds ``variables`` (list of summaries) and optionally ``count``.
+
+    Returns
+    -------
+    list of str
+        One line per variable, preceded by the total count when known.
+    """
     variables = payload.get("variables", [])
     if not variables:
         return ["No variables are currently available."]
 
     lines = [format_runtime_variable(variable) for variable in variables]
+    # The total can exceed the listed variables when the list was capped,
+    # so it is shown first when the result provides it.
     total_count = payload.get("count")
     if total_count not in ("", None):
         lines.insert(0, f"count: {total_count}")
@@ -375,11 +510,24 @@ def _format_variables_payload(payload):
 
 
 def _format_shells_payload(payload):
+    """Render the console list of ``runtime.list_shells``.
+
+    Parameters
+    ----------
+    payload : dict
+        Holds ``shells`` (list of shell summaries) and optionally ``count``.
+
+    Returns
+    -------
+    list of str
+        One line per console, preceded by the total count when known.
+    """
     shells = payload.get("shells", [])
     if not shells:
         return ["No Spyder IPython consoles are currently tracked."]
 
     lines = [format_runtime_shell(shell) for shell in shells]
+    # Show the total first when the result provides it.
     total_count = payload.get("count")
     if total_count not in ("", None):
         lines.insert(0, f"count: {total_count}")
@@ -387,11 +535,26 @@ def _format_shells_payload(payload):
 
 
 def _format_inspect_payload(payload):
+    """Render the result of inspecting one or more named variables.
+
+    Parameters
+    ----------
+    payload : dict
+        Holds ``variables`` (found summaries) and ``missing`` (names not
+        found in the namespace).
+
+    Returns
+    -------
+    list of str
+        One line per found variable, then one line naming the missing ones.
+    """
     lines = []
+    # Found variables first, each as its one-line summary.
     variables = payload.get("variables", [])
     if variables:
         lines.extend(format_runtime_variable(variable) for variable in variables)
 
+    # Then the names that do not exist, so the model does not guess them.
     missing = payload.get("missing", [])
     if missing:
         lines.append(f"missing: {', '.join(missing)}")
@@ -402,8 +565,23 @@ def _format_inspect_payload(payload):
 
 
 def _format_simple_mapping(payload, boolean_keys):
+    """Render a flat mapping as ``key: value`` lines, skipping empty values.
+
+    Parameters
+    ----------
+    payload : dict
+        The mapping to render.
+    boolean_keys : tuple of str
+        Keys whose values are shown as lowercase ``true``/``false``.
+
+    Returns
+    -------
+    list of str
+        One line per non-empty field, in the mapping's order.
+    """
     lines = []
     for key, value in payload.items():
+        # Empty values carry no information for the model.
         if value in ("", None, []):
             continue
         if key in boolean_keys:

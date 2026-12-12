@@ -1,4 +1,10 @@
-"""Chat session/history helpers extracted from ``chat_widget.py``."""
+"""Chat sessions of the pane: the open tabs, their state and the saved history.
+
+A chat session is one tab: its messages, title, mode and overrides, and
+its transcript widget. The controller opens, closes, restores and deletes
+sessions, keeps the saved history merged with the open tabs, and tells
+the plugin when that state changes so it can be persisted.
+"""
 
 from __future__ import annotations
 
@@ -23,6 +29,8 @@ class ChatSessionStore:
     """Track chat sessions by their display widget instead of tab index."""
 
     def __init__(self):
+        """Start with no sessions."""
+        # Keyed by the transcript widget, which stays the same when tabs move.
         self._by_widget = {}
 
     def add(self, session):
@@ -43,6 +51,7 @@ class ChatSessionStore:
 
     def index_of(self, tab_widget, session):
         """Return the current tab index for a session, or -1."""
+        # Tabs can be moved, so the index is looked up each time.
         for index in range(tab_widget.count()):
             if tab_widget.widget(index) is session.display:
                 return index
@@ -50,6 +59,7 @@ class ChatSessionStore:
 
     def ordered_sessions(self, tab_widget):
         """Return sessions in the current visible tab order."""
+        # Walk the tabs left to right; a tab without a session is skipped.
         sessions = []
         for index in range(tab_widget.count()):
             session = self.get_for_index(tab_widget, index)
@@ -61,6 +71,7 @@ class ChatSessionStore:
 class ChatSession:
     """State for one chat conversation tab."""
 
+    # Sessions created in this process, for the fallback "Chat N" title.
     _counter = 0
 
     def __init__(
@@ -74,8 +85,30 @@ class ChatSession:
         prompt_preset_id=None,
         temperature_override=None,
         max_tokens_override=None,
-        display_factory=None,
+        *,
+        display_factory,
     ):
+        """Build one tab's state and its transcript widget.
+
+        ``display_factory(parent)`` makes the transcript (the pane passes its
+        bubble transcript factory). It is required: a session without one
+        would have no transcript the product renders.
+
+        Parameters
+        ----------
+        parent : QWidget, optional
+            Parent of the transcript widget.
+        title, messages, session_id, created_at, updated_at : optional
+            The persisted fields; missing ones get fresh values.
+        prompt_preset_id : str, optional
+            The tab's chat mode.
+        temperature_override, max_tokens_override : optional
+            The tab's inference overrides, None for the global default.
+        display_factory : callable
+            Builds the transcript widget.
+        """
+        # Number the session and normalize its fields through the one
+        # record builder that persistence also uses.
         ChatSession._counter += 1
         default_title = title or f"Chat {ChatSession._counter}"
         record = make_chat_session_record(
@@ -88,10 +121,7 @@ class ChatSession:
             temperature_override=temperature_override,
             max_tokens_override=max_tokens_override,
         )
-        if display_factory is None:
-            from spyder_ai_assistant.widgets.chat_display import ChatDisplay
-
-            display_factory = ChatDisplay
+        # The transcript, then the record's fields as attributes.
         self.display = display_factory(parent)
         self.session_id = record["session_id"]
         self.title = record["title"]
@@ -116,6 +146,7 @@ class ChatSession:
 
     def to_state(self):
         """Return one persisted session payload."""
+        # The same builder as in __init__, so saved and loaded records match.
         return make_chat_session_record(
             title=self.title,
             messages=self.messages,
@@ -143,6 +174,25 @@ class SessionController:
         exchange_delete_dialog_factory=None,
         dialog_theme=None,
     ):
+        """Store the tab widget and the collaborators the pane injects.
+
+        Parameters
+        ----------
+        tab_widget : QTabWidget
+            The pane's tabs, one per session.
+        appearance_applier : callable
+            Styles a new transcript widget.
+        generating_session_getter : callable
+            Returns the session a response is streaming into, or None.
+        session_factory : callable
+            Builds a ``ChatSession``.
+        session_initializer : callable, optional
+            Called with each new session before its tab is added.
+        history_dialog_factory, exchange_delete_dialog_factory : callable, optional
+            Build the two browser dialogs; the default dialogs when None.
+        dialog_theme : callable, optional
+            Applies the assistant's look to a dialog.
+        """
         self._tab_widget = tab_widget
         self._appearance_applier = appearance_applier
         self._generating_session_getter = generating_session_getter
@@ -153,8 +203,10 @@ class SessionController:
         # Injected rather than imported, like every other collaborator here,
         # so this controller stays Qt-only and testable without a theme.
         self._dialog_theme = dialog_theme
+        # The open sessions, and the saved history records (open ones too).
         self._sessions = ChatSessionStore()
         self._history_sessions = []
+        # Set by the pane: told when state changes, and asked for the scope.
         self.session_state_changed_callback = None
         self.session_scope_provider = None
 
@@ -185,13 +237,16 @@ class SessionController:
 
     def add_session(self, session, notify=True):
         """Insert one chat session into the tab widget."""
+        # Prepare and style the transcript before the tab shows it.
         if callable(self._session_initializer):
             self._session_initializer(session)
         self._appearance_applier(session.display)
+        # Add the tab, register the session and switch to it.
         index = self._tab_widget.addTab(session.display, session.title)
         self._sessions.add(session)
         self._tab_widget.setCurrentIndex(index)
         logger.debug("New chat tab: %s (index %d)", session.title, index)
+        # Callers adding many tabs at once notify once at the end.
         if notify:
             self.notify_session_state_changed("tab-add")
         return session
@@ -212,9 +267,9 @@ class SessionController:
     def _next_default_title(self):
         """Return the first "Chat N" title not used by an open tab."""
         open_titles = {
-            self._tab_widget.tabText(index)
-            for index in range(self._tab_widget.count())
+            self._tab_widget.tabText(index) for index in range(self._tab_widget.count())
         }
+        # Count up from 1 to the first free number.
         number = 1
         while f"Chat {number}" in open_titles:
             number += 1
@@ -222,9 +277,12 @@ class SessionController:
 
     def close_tab(self, index):
         """Close one chat tab, keeping at least one available."""
+        # A tab that is still receiving a response cannot be closed.
         session = self._sessions.get_for_index(self._tab_widget, index)
         if session is None or session is self._generating_session_getter():
             return
+        # The last tab is replaced by an empty one rather than removed; a
+        # conversation it held is kept in the history first.
         if self._tab_widget.count() <= 1:
             if session and session.messages:
                 self._history_sessions = merge_chat_session_history(
@@ -236,12 +294,14 @@ class SessionController:
             self.notify_session_state_changed("tab-clear")
             return
 
+        # Keep a conversation in the history before its tab goes.
         if session and session.messages:
             self._history_sessions = merge_chat_session_history(
                 [session.to_state()],
                 self._history_sessions,
             )
 
+        # Remove the tab, forget its session and free its widget.
         widget = self._tab_widget.widget(index)
         self._tab_widget.removeTab(index)
         self._sessions.remove_for_widget(widget)
@@ -250,6 +310,7 @@ class SessionController:
 
     def clear_all_tabs(self):
         """Remove all tabs and forget their tracked sessions."""
+        # Always the first tab, until none is left.
         while self._tab_widget.count():
             widget = self._tab_widget.widget(0)
             self._tab_widget.removeTab(0)
@@ -258,6 +319,8 @@ class SessionController:
 
     def refresh_session_title(self, session):
         """Keep the tab title aligned with the first visible user message."""
+        # The first user message, cut to 30 characters on one line; "Chat"
+        # while there is none.
         title = "Chat"
         for message in session.messages:
             if message.get("role") != "user":
@@ -268,6 +331,7 @@ class SessionController:
             title = short.replace("\n", " ") or "Chat"
             break
 
+        # Rename the session and its tab only when the title changed.
         if session.title == title:
             return
 
@@ -282,10 +346,12 @@ class SessionController:
 
     def notify_session_state_changed(self, reason):
         """Notify the plugin layer that persisted session state changed."""
+        # The history always holds the open tabs' latest state.
         self._history_sessions = merge_chat_session_history(
             self.serialize_open_sessions(),
             self._history_sessions,
         )
+        # Nobody to tell until the plugin wires the callback.
         callback = self.session_state_changed_callback
         if callback is None:
             return
@@ -295,6 +361,7 @@ class SessionController:
 
     def find_session_by_id(self, session_id):
         """Return the currently open session with one persisted id."""
+        # None when no open tab has that id.
         for session in self.ordered_sessions():
             if session.session_id == session_id:
                 return session
@@ -302,6 +369,7 @@ class SessionController:
 
     def session_scope_info(self):
         """Return metadata for the current chat history scope."""
+        # Without a provider, or when it fails, the scope is the global one.
         if self.session_scope_provider is None:
             return {"scope_label": "Global", "storage_path": ""}
         try:
@@ -312,6 +380,7 @@ class SessionController:
 
     def serialize_session_state(self):
         """Return the current chat sessions as a persisted payload."""
+        # The open tabs, the history merged with them, and the visible tab.
         sessions = self.serialize_open_sessions()
         history = merge_chat_session_history(sessions, self._history_sessions)
         self._history_sessions = list(history)
@@ -322,25 +391,41 @@ class SessionController:
         }
 
     def restore_session_state(self, state):
-        """Restore tabs and messages from persisted state."""
+        """Restore tabs and messages from persisted state.
+
+        Parameters
+        ----------
+        state : dict
+            ``sessions`` (open tabs), ``history`` and ``active_index``, as
+            ``serialize_session_state`` returns them.
+
+        Returns
+        -------
+        bool
+            False when skipped because a response is streaming.
+        """
+        # Replacing the tabs mid-response would lose the streaming answer.
         if self._generating_session_getter() is not None:
             logger.warning(
                 "Skipping chat session restore while a response is generating"
             )
             return False
 
+        # Anything but a dict restores to a single empty tab.
         sessions = []
         history = []
         if isinstance(state, dict):
             sessions = state.get("sessions", [])
             history = state.get("history", [])
 
+        # Start from no tabs and the saved history.
         self.clear_all_tabs()
         self._history_sessions = merge_chat_session_history(sessions, history)
         if not sessions:
             self.add_new_tab(notify=False)
             return True
 
+        # One tab per valid record, its transcript redrawn from its messages.
         for session_state in sessions:
             if not isinstance(session_state, dict):
                 continue
@@ -358,10 +443,12 @@ class SessionController:
             self.add_session(session, notify=False)
             session.display.rebuild_from_messages(session.messages)
 
+        # Every record was invalid: fall back to one empty tab.
         if self._tab_widget.count() == 0:
             self.add_new_tab(notify=False)
             return True
 
+        # Show the saved tab, clamped to the tabs that exist.
         active_index = 0
         if isinstance(state, dict):
             active_index = state.get("active_index", 0)
@@ -373,10 +460,8 @@ class SessionController:
 
     def create_history_browser_dialog(self):
         """Build the modal history browser for the current persistence scope."""
-        open_session_ids = {
-            session.session_id
-            for session in self.ordered_sessions()
-        }
+        # The rows mark which saved sessions are open as tabs.
+        open_session_ids = {session.session_id for session in self.ordered_sessions()}
         rows = build_chat_session_history_rows(
             self._history_sessions,
             open_session_ids=open_session_ids,
@@ -385,6 +470,7 @@ class SessionController:
             "Built chat history browser with %d saved session(s)",
             len(rows),
         )
+        # The default dialog is imported only when no factory was injected.
         dialog_factory = self._history_dialog_factory
         if dialog_factory is None:
             from spyder_ai_assistant.widgets.session_history_dialog import (
@@ -392,11 +478,13 @@ class SessionController:
             )
 
             dialog_factory = SessionHistoryDialog
-        return self._theme_dialog(dialog_factory(
-            rows=rows,
-            scope_info=self.session_scope_info(),
-            parent=self._tab_widget.parent(),
-        ))
+        return self._theme_dialog(
+            dialog_factory(
+                rows=rows,
+                scope_info=self.session_scope_info(),
+                parent=self._tab_widget.parent(),
+            )
+        )
 
     def open_history_browser(self):
         """Open the saved-session history browser and apply one action."""
@@ -405,6 +493,7 @@ class SessionController:
             "Opened chat history browser for %s scope",
             self.session_scope_info().get("scope_label", "unknown"),
         )
+        # Closed without a choice: nothing to do.
         if dialog.exec_() != dialog.Accepted:
             return
 
@@ -419,6 +508,7 @@ class SessionController:
             session_id,
         )
 
+        # Carry out the chosen action.
         if action == "open":
             self.open_session_from_history(session_id, duplicate=False)
         elif action == "duplicate":
@@ -428,6 +518,7 @@ class SessionController:
 
     def history_session_by_id(self, session_id):
         """Return one saved history record by id."""
+        # None when the history has no record with that id.
         for session_state in self._history_sessions:
             if session_state.get("session_id") == session_id:
                 return session_state
@@ -435,6 +526,7 @@ class SessionController:
 
     def open_session_from_history(self, session_id, duplicate=False):
         """Reopen or duplicate one saved history session into the tab widget."""
+        # The record may have been deleted meanwhile: say so in the tab.
         session_state = self.history_session_by_id(session_id)
         if session_state is None:
             session = self.active_session
@@ -442,6 +534,7 @@ class SessionController:
                 session.display.append_error("Saved chat session no longer exists.")
             return False
 
+        # Reopening a session that is already open switches to its tab.
         if not duplicate:
             existing = self.find_session_by_id(session_id)
             if existing is not None:
@@ -454,6 +547,7 @@ class SessionController:
                 )
                 return True
 
+        # A copy gets a marked title and a fresh id and timestamps.
         title = session_state.get("title", "")
         if duplicate and title:
             title = f"{title} (copy)"
@@ -469,6 +563,7 @@ class SessionController:
             temperature_override=session_state.get("temperature_override"),
             max_tokens_override=session_state.get("max_tokens_override"),
         )
+        # Open it as a new tab with its transcript redrawn.
         self.add_session(session, notify=True)
         session.display.rebuild_from_messages(session.messages)
         if duplicate:
@@ -483,8 +578,14 @@ class SessionController:
 
     def delete_session_from_history(self, session_id):
         """Delete one saved history session and close any matching open tab."""
+        # A session receiving a response cannot be deleted.
         open_session = self.find_session_by_id(session_id)
-        if open_session is self._generating_session_getter():
+        # Only an open tab can be generating; a saved session with no tab
+        # compares None with None when idle, which is not "generating".
+        if (
+            open_session is not None
+            and open_session is self._generating_session_getter()
+        ):
             session = self.active_session
             if session:
                 session.display.append_error(
@@ -496,6 +597,7 @@ class SessionController:
             self._history_sessions,
             session_id,
         )
+        # The record may already be gone: say so in the active tab.
         if not removed:
             session = self.active_session
             if session:
@@ -504,6 +606,7 @@ class SessionController:
 
         self._history_sessions = updated_history
 
+        # Close its tab too, keeping at least one tab open.
         if open_session is not None:
             index = self._sessions.index_of(self._tab_widget, open_session)
             if index >= 0:
@@ -520,6 +623,7 @@ class SessionController:
 
     def create_exchange_delete_dialog(self, session=None):
         """Build the delete-exchange browser for the active session."""
+        # One row per prompt and its answer, in the session's order.
         session = session or self.active_session
         rows = build_chat_exchange_rows(getattr(session, "messages", []))
         logger.info(
@@ -527,6 +631,7 @@ class SessionController:
             len(rows),
             getattr(session, "session_id", "<unknown>"),
         )
+        # The default dialog is imported only when no factory was injected.
         dialog_factory = self._exchange_delete_dialog_factory
         if dialog_factory is None:
             from spyder_ai_assistant.widgets.exchange_delete_dialog import (
@@ -534,14 +639,17 @@ class SessionController:
             )
 
             dialog_factory = ExchangeDeleteDialog
-        return self._theme_dialog(dialog_factory(
-            rows=rows,
-            session_title=getattr(session, "title", ""),
-            parent=self._tab_widget.parent(),
-        ))
+        return self._theme_dialog(
+            dialog_factory(
+                rows=rows,
+                session_title=getattr(session, "title", ""),
+                parent=self._tab_widget.parent(),
+            )
+        )
 
     def open_exchange_delete_dialog(self):
         """Open the delete-exchange browser for the active chat tab."""
+        # Refuse an empty tab, and a tab whose response is still streaming.
         session = self.active_session
         if session is None or not session.messages:
             if session:
@@ -558,6 +666,7 @@ class SessionController:
             "Opened exchange delete browser for session %s",
             session.session_id,
         )
+        # Closed without a choice: nothing is deleted.
         if dialog.exec_() != dialog.Accepted:
             return False
 
@@ -568,6 +677,7 @@ class SessionController:
 
     def delete_exchange_from_session(self, session, exchange_index):
         """Delete one selected exchange from a chat session."""
+        # Remove the prompt and its answer; the index may be stale.
         updated_messages, removed = delete_chat_exchange(
             session.messages,
             exchange_index,
@@ -576,6 +686,7 @@ class SessionController:
             session.display.append_error("The selected exchange no longer exists.")
             return False
 
+        # Store, redraw, retitle (the first prompt may be gone) and persist.
         session.messages = updated_messages
         session.touch()
         session.display.rebuild_from_messages(session.messages)

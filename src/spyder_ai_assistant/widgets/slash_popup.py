@@ -51,7 +51,6 @@ from spyder_ai_assistant.utils.slash_commands import (
 )
 from spyder_ai_assistant.utils.mentions import MENTION_PREFIX, resolve_mention_token
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -85,6 +84,17 @@ class SlashEntryDelegate(QStyledItemDelegate):
     """
 
     def __init__(self, parent=None, dim_color=None, selection_color=None):
+        """Store the two colours the rows are painted with.
+
+        Parameters
+        ----------
+        parent : QObject, optional
+            The Qt parent.
+        dim_color : str, optional
+            Colour of the description line.
+        selection_color : str, optional
+            Fill of the highlighted row; the palette's when unusable.
+        """
         super().__init__(parent)
         # Both passed in rather than read from the palette: the list never
         # holds focus, so palette-derived colours land in Qt's Inactive group
@@ -186,6 +196,15 @@ class SlashPopup(QListWidget):
     """
 
     def __init__(self, parent=None, input_widget=None):
+        """Create the hidden list as a frameless child that never takes focus.
+
+        Parameters
+        ----------
+        parent : QWidget, optional
+            The widget the list floats in.
+        input_widget : QWidget, optional
+            The chat input; focus that reaches the list is sent there.
+        """
         super().__init__(parent)
         # Spyder's own completion widget's flags: a child, not a window.
         self.setWindowFlags(Qt.SubWindow | Qt.FramelessWindowHint)
@@ -200,6 +219,8 @@ class SlashPopup(QListWidget):
             self.setFocusProxy(input_widget)
         # A click on the list must not reach the transcript underneath it.
         self.setAttribute(Qt.WA_NoMousePropagation, True)
+        # Rows of one height, picked one at a time, no sideways scrolling;
+        # hidden until there is something to list.
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setUniformItemSizes(True)
         self.setSelectionMode(QListWidget.SingleSelection)
@@ -226,8 +247,24 @@ class SlashPopupController(QObject):
     ``utils.slash_commands`` -- and the pane is large enough already.
     """
 
-    def __init__(self, chat_input, host, skills_provider=None, mention_provider=None,
-                 parent=None):
+    def __init__(
+        self, chat_input, host, skills_provider=None, mention_provider=None, parent=None
+    ):
+        """Create the popup over ``host`` and wire it to the chat input.
+
+        Parameters
+        ----------
+        chat_input : ChatInput
+            The input the user types "/" and "@" into.
+        host : QWidget
+            The widget the popup floats in.
+        skills_provider : callable, optional
+            Returns the current invocable skills.
+        mention_provider : callable, optional
+            Returns the file rows offered after "@".
+        parent : QObject, optional
+            The Qt parent.
+        """
         super().__init__(parent)
         self._input = chat_input
         self._host = host
@@ -245,6 +282,7 @@ class SlashPopupController(QObject):
         # the controller writes to the document, so it is also the only place
         # that needs the guard.
         self._applying = False
+        # The list itself; a click accepts the row like Enter does.
         self._popup = SlashPopup(host, input_widget=chat_input)
         self._popup.itemClicked.connect(lambda item: self.accept_current())
 
@@ -426,7 +464,9 @@ class SlashPopupController(QObject):
         mention = f"{MENTION_PREFIX}{path} "
         self._applying = True
         try:
-            self._input.setPlainText(text[: token["start"]] + mention + text[token["end"]:])
+            self._input.setPlainText(
+                text[: token["start"]] + mention + text[token["end"] :]
+            )
             cursor = self._input.textCursor()
             cursor.setPosition(token["start"] + len(mention))
             self._input.setTextCursor(cursor)
@@ -471,7 +511,7 @@ class SlashPopupController(QObject):
                 self._input.setPlainText(replacement)
             else:
                 head = text[: token["start"]]
-                tail = text[token["end"]:]
+                tail = text[token["end"] :]
                 replacement = f"{head}{SLASH_PREFIX}{name}"
                 if not tail.startswith(" "):
                     replacement = f"{replacement} "
@@ -479,9 +519,7 @@ class SlashPopupController(QObject):
 
             # Caret after the name, ready for arguments.
             cursor = self._input.textCursor()
-            cursor.setPosition(
-                min(len(replacement), len(self._input.toPlainText()))
-            )
+            cursor.setPosition(min(len(replacement), len(self._input.toPlainText())))
             self._input.setTextCursor(cursor)
         finally:
             self._applying = False

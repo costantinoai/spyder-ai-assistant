@@ -1,17 +1,16 @@
 """The tool vocabulary and result fields shared by chat and MCP.
 
 The chat runtime bridge and the embedded MCP server expose one set of tools.
-Their names were spelled as literals in four places (the canonical tuples,
-the project dispatch table, the runtime dispatch chain and every MCP tool
-registration), so a typo produced a silent "unsupported tool" instead of an
-error, and adding a tool meant remembering all four sites.
+Their names are used by the canonical tuples, the project dispatch table, the
+runtime dispatch chain and every MCP tool registration. Spelled once here, a
+typo fails at import as a missing name instead of passing silently as an
+"unsupported tool", and a new tool is added in one place.
 
 This module owns the spellings. It imports nothing so every layer can use it,
 including the latency-sensitive completion path.
 """
 
 from __future__ import annotations
-
 
 # --- Project and git tools -------------------------------------------------
 
@@ -133,7 +132,18 @@ def tool_family(tool):
     Runtime is the default rather than a fourth answer: an unknown name has
     already been refused by the request parser, and the runtime executor
     returns the "unsupported tool" error for anything that slips through.
+
+    Parameters
+    ----------
+    tool : str
+        The tool name.
+
+    Returns
+    -------
+    str
+        ``FAMILY_PROJECT``, ``FAMILY_SKILL`` or ``FAMILY_RUNTIME``.
     """
+    # The family is read from the name's namespace prefix.
     name = str(tool or "")
     if name.startswith(PROJECT_TOOL_PREFIXES):
         return FAMILY_PROJECT
@@ -148,6 +158,16 @@ def is_project_tool(tool):
     Kept as a thin wrapper over ``tool_family`` because it reads better at
     the call sites that only care about that one family (the payload
     formatter, the MCP bridge).
+
+    Parameters
+    ----------
+    tool : str
+        The tool name.
+
+    Returns
+    -------
+    bool
+        True for ``project.*`` and ``git.*`` tools.
     """
     return tool_family(tool) == FAMILY_PROJECT
 
@@ -157,13 +177,18 @@ def is_project_edit_tool(tool):
 
     It shares the project family's prefix and executor entry, and is told
     apart there because it needs the person's consent before anything runs.
+
+    Parameters
+    ----------
+    tool : str
+        The tool name.
+
+    Returns
+    -------
+    bool
+        True only for the edit-proposal tool.
     """
     return str(tool or "") in PROJECT_EDIT_TOOL_NAMES
-
-
-def is_skill_tool(tool):
-    """Return whether ``tool`` reads the attached skill's own files."""
-    return tool_family(tool) == FAMILY_SKILL
 
 
 def describe_tool_activity(tool):
@@ -175,8 +200,57 @@ def describe_tool_activity(tool):
     Kept to the bare tool name because it shares a narrow footer with the
     input hint, and the dock can be resized narrower still; the tool name
     is the part that carries the information.
+
+    Parameters
+    ----------
+    tool : str
+        The tool name.
+
+    Returns
+    -------
+    str
+        The status line: the project tool's name, or a generic runtime line.
     """
+    # Project tools show their own name; runtime tools share one line.
     name = str(tool or "")
     if is_project_tool(name):
         return f"{name}..."
     return "Inspecting runtime..."
+
+
+def tool_result(source, tool, *, root="", payload=None, query_note="", error=""):
+    """Return the result envelope of one project or skill tool call.
+
+    One shape for both services and both outcomes, so the observation
+    formatter and the transcript read every result the same way.
+
+    Parameters
+    ----------
+    source : str
+        "project" or "skill": which service ran the tool.
+    tool : str
+        The tool name.
+    root : str
+        The folder the tool worked in.
+    payload : dict, optional
+        What the tool returned; empty on failure.
+    query_note : str
+        A short note on how the request was read (limits applied, ...).
+    error : str
+        The failure message; empty means success.
+
+    Returns
+    -------
+    dict
+        ``ok``, ``tool``, ``source``, ``root``, ``payload``, ``query_note``, ``error``.
+    """
+    # Success is defined as "no error message".
+    return {
+        "ok": not error,
+        "tool": tool,
+        "source": source,
+        "root": root,
+        "payload": payload if payload is not None else {},
+        "query_note": query_note,
+        "error": error,
+    }

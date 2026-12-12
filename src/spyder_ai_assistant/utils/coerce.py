@@ -1,8 +1,7 @@
 """Numeric coercion shared by settings, project tools and runtime inspection.
 
-Three modules each carried their own clamp helper with a slightly different
-signature (one floored at 1, one required both bounds, one made them
-optional), so a bound corrected in one place stayed wrong in the others.
+Settings, project tools and runtime inspection all clamp numbers through this
+one helper, so a bound is defined and corrected in a single place.
 """
 
 from __future__ import annotations
@@ -20,11 +19,15 @@ def bounded_int(value, default, minimum=None, maximum=None):
     Returns:
         The coerced, clamped integer.
     """
+    # Parse the raw value; anything that is not a usable number (None, text,
+    # infinity) falls back to the caller's default instead of raising.
     try:
         number = int(value)
     except (TypeError, ValueError, OverflowError):
         number = int(default)
 
+    # Clamp to each bound only when the caller gave one, so a missing bound
+    # leaves that side open.
     if minimum is not None:
         number = max(int(minimum), number)
     if maximum is not None:

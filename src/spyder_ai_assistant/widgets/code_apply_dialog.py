@@ -115,6 +115,21 @@ class HunkReviewDialog(QDialog):
     """
 
     def __init__(self, *, title, header_text, tokens=None, parent=None):
+        """Build the review: header, target section, hunk list, diff, buttons.
+
+        The review is empty until the subclass calls ``_show_change``.
+
+        Parameters
+        ----------
+        title : str
+            The window title.
+        header_text : str
+            The sentence at the top saying what is reviewed.
+        tokens : dict, optional
+            Design tokens for the dialog's theme and the review colours.
+        parent : QWidget, optional
+            The Qt parent.
+        """
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(920, 720)
@@ -122,12 +137,14 @@ class HunkReviewDialog(QDialog):
         # keeps the tokens: the review colours are solved against them.
         self._tokens = tokens
         apply_dialog_theme(self, tokens)
+        # The change under review, filled by _show_change.
         self._before_text = ""
         self._apply_label = "Apply"
         self._hunks = []
         self._header_lines = []
         self._highlighter = None
 
+        # One column, top to bottom.
         layout = QVBoxLayout(self)
         header = QLabel(header_text)
         header.setWordWrap(True)
@@ -136,6 +153,7 @@ class HunkReviewDialog(QDialog):
         # What is changed, and how: the subclass's own section.
         self._build_target_section(layout)
 
+        # A sentence on what accepting does, then the count and all/none.
         self.summary_label = QLabel("")
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
@@ -152,6 +170,21 @@ class HunkReviewDialog(QDialog):
         self.hunk_list.currentRowChanged.connect(self._scroll_to_hunk)
         layout.addWidget(self.hunk_list)
 
+        # The hunks as text, taking the free height; then the keys that work
+        # anywhere in the dialog, and the buttons.
+        layout.addWidget(self._build_diff_view(), stretch=1)
+        self._install_review_shortcuts()
+        layout.addWidget(self._build_button_box())
+
+    # --- building blocks ---------------------------------------------------
+    def _build_diff_view(self):
+        """Create the read-only, fixed-pitch view of the hunks.
+
+        Returns
+        -------
+        QPlainTextEdit
+            The view, unwrapped so code lines keep their shape.
+        """
         self.diff_view = QPlainTextEdit(self)
         self.diff_view.setReadOnly(True)
         self.diff_view.setLineWrapMode(QPlainTextEdit.NoWrap)
@@ -161,9 +194,16 @@ class HunkReviewDialog(QDialog):
         # the interface font and a plain setFont would lose to it.
         family = resolve_font(MONO_FONT_CANDIDATES, fallback="monospace")
         self.diff_view.setStyleSheet(f"QPlainTextEdit {{ font-family: '{family}'; }}")
-        layout.addWidget(self.diff_view, stretch=1)
-        self._install_review_shortcuts()
+        return self.diff_view
 
+    def _build_button_box(self):
+        """Create Ok (the apply button, renamed later) and Cancel.
+
+        Returns
+        -------
+        QDialogButtonBox
+            The buttons; ``apply_button`` is kept for relabelling.
+        """
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.Cancel | QDialogButtonBox.Ok,
             parent=self,
@@ -171,9 +211,8 @@ class HunkReviewDialog(QDialog):
         self.button_box.accepted.connect(self.accept)
         self.button_box.rejected.connect(self.reject)
         self.apply_button = self.button_box.button(QDialogButtonBox.Ok)
-        layout.addWidget(self.button_box)
+        return self.button_box
 
-    # --- building blocks ---------------------------------------------------
     def _build_target_section(self, layout):
         """Add the widgets that say what is being changed. Subclasses fill it."""
 
@@ -292,7 +331,8 @@ class HunkReviewDialog(QDialog):
         total = len(self._hunks)
         self.review_label.setText(
             f"{len(accepted)} of {total} changes will be applied"
-            if total else "Nothing to review"
+            if total
+            else "Nothing to review"
         )
         # With everything accepted the button keeps the wording people know;
         # a partial apply says so, and an empty one cannot be confirmed.
@@ -366,6 +406,27 @@ class CodeApplyDialog(HunkReviewDialog):
         tokens=None,
         parent=None,
     ):
+        """Build the preview of applying ``code`` to the editor's text.
+
+        Parameters
+        ----------
+        filename : str
+            The editor's file name; "Untitled" when empty.
+        document_text : str
+            The editor's whole text.
+        code : str
+            The code from the chat.
+        cursor_position, selection_start, selection_end : int
+            The editor's cursor and selection, as Qt positions.
+        default_mode : str, optional
+            The apply mode the caller prefers, used when it is on offer.
+        tokens : dict, optional
+            Design tokens for the dialog's look.
+        parent : QWidget, optional
+            The Qt parent.
+        """
+        # The editor state is stored first: the base class builds the target
+        # section, which reads it.
         self._filename = filename or "Untitled"
         self._document_text = document_text or ""
         self._code = code or ""
@@ -376,26 +437,8 @@ class CodeApplyDialog(HunkReviewDialog):
         # A whole rewritten def/class that already exists in the file is the
         # most common shape of a chat answer; offer to replace it in place.
         self._definition = find_definition_span(self._document_text, self._code)
-        # The mode the dialog opens on is read from the editor: a selection
-        # is the clearest statement of where the code should go, then a
-        # definition of the same name, then the cursor.
-        if self._has_selection:
-            self._default_mode = APPLY_MODE_REPLACE
-        elif self._definition:
-            self._default_mode = APPLY_MODE_REPLACE_DEFINITION
-        else:
-            self._default_mode = APPLY_MODE_INSERT
-        # A caller may ask for a mode, and gets it when that mode is on
-        # offer. It used to be applied unconditionally with "insert" as the
-        # parameter's default, which overrode the choice above every time:
-        # a rewritten function always opened on "Insert at cursor".
-        available = {APPLY_MODE_INSERT}
-        if self._has_selection:
-            available.add(APPLY_MODE_REPLACE)
-        if self._definition:
-            available.add(APPLY_MODE_REPLACE_DEFINITION)
-        if default_mode in available:
-            self._default_mode = default_mode
+        # The mode the dialog opens on, from the editor and the caller.
+        self._default_mode = self._opening_mode(default_mode)
 
         # The base builds the review around the target section below.
         super().__init__(
@@ -408,12 +451,46 @@ class CodeApplyDialog(HunkReviewDialog):
             parent=parent,
         )
 
-        self.mode_combo.setCurrentIndex(
-            self.mode_combo.findData(self._default_mode)
-        )
+        # Open on the chosen mode and show its preview.
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData(self._default_mode))
         self._refresh_preview()
         # Connected only now, so building the combo does not redraw early.
         self.mode_combo.currentIndexChanged.connect(self._refresh_preview)
+
+    def _opening_mode(self, default_mode):
+        """Return the apply mode the dialog opens on.
+
+        Parameters
+        ----------
+        default_mode : str or None
+            The mode the caller asks for, if any.
+
+        Returns
+        -------
+        str
+            One of the apply modes this editor state offers.
+        """
+        # The mode the dialog opens on is read from the editor: a selection
+        # is the clearest statement of where the code should go, then a
+        # definition of the same name, then the cursor.
+        if self._has_selection:
+            mode = APPLY_MODE_REPLACE
+        elif self._definition:
+            mode = APPLY_MODE_REPLACE_DEFINITION
+        else:
+            mode = APPLY_MODE_INSERT
+        # A caller may ask for a mode, and gets it when that mode is on
+        # offer. It used to be applied unconditionally with "insert" as the
+        # parameter's default, which overrode the choice above every time:
+        # a rewritten function always opened on "Insert at cursor".
+        available = {APPLY_MODE_INSERT}
+        if self._has_selection:
+            available.add(APPLY_MODE_REPLACE)
+        if self._definition:
+            available.add(APPLY_MODE_REPLACE_DEFINITION)
+        if default_mode in available:
+            mode = default_mode
+        return mode
 
     def _build_target_section(self, layout):
         """The file, whether text is selected, and where the code goes."""
@@ -469,4 +546,6 @@ class CodeApplyDialog(HunkReviewDialog):
         # above and the code is in the review below, so repeating them here
         # only took room from the review.
         self.summary_label.setText(plan["note"])
-        self._show_change(plan["document_text"], plan["updated_text"], plan["mode_label"])
+        self._show_change(
+            plan["document_text"], plan["updated_text"], plan["mode_label"]
+        )

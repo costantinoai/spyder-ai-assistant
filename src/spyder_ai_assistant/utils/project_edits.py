@@ -43,22 +43,46 @@ def locate_edit_target(root, relative_path, max_bytes=MAX_FILE_BYTES):
     Called again just before an accepted edit is written, so a path that
     changed while the person was reviewing it is refused rather than
     followed.
+
+    Parameters
+    ----------
+    root : str
+        The project root edits may reach; empty when none is open.
+    relative_path : str
+        The target path the model named, relative to ``root``.
+    max_bytes : int
+        Largest existing file that may be edited.
+
+    Returns
+    -------
+    dict
+        ``relative`` and ``absolute`` paths and whether the file ``exists``.
+
+    Raises
+    ------
+    ProjectEditError
+        When the target is missing, outside the root, a folder, inside a
+        skipped folder, too large or binary.
     """
+    # Without a root there is no place an edit could go.
     if not root:
         raise ProjectEditError(
             "Edits need an open Spyder project, or a current file inside a git "
             "repository; neither is open, so there is nothing edits could apply to."
         )
+    # The path must be a non-empty string.
     candidate = relative_path.strip() if isinstance(relative_path, str) else ""
     if not candidate:
         raise ProjectEditError(
             "`path` must be the file's path relative to the project root."
         )
+    # Resolve with the read tools' containment check.
     try:
         absolute = resolve_project_path(root, candidate)
     except ValueError as error:
         raise ProjectEditError(str(error)) from error
 
+    # A folder, or a path ending in a separator, cannot be edited.
     if os.path.isdir(absolute) or candidate.endswith(("/", os.sep)):
         raise ProjectEditError(f"{candidate!r} is a folder; name a file.")
     relative = os.path.relpath(absolute, os.path.realpath(root))
@@ -74,13 +98,14 @@ def locate_edit_target(root, relative_path, max_bytes=MAX_FILE_BYTES):
             f"{relative} is inside {hidden[0]!r}, which edits may not touch. "
             "Propose changes to the project's own files only."
         )
+    # A missing target is a new file; there is nothing more to check.
     if not os.path.exists(absolute):
         return {"relative": relative, "absolute": absolute, "exists": False}
 
+    # An existing target must be small enough and free of NUL bytes (text).
     if os.path.getsize(absolute) > max_bytes:
         raise ProjectEditError(
-            f"{relative} is too large to edit this way "
-            f"(limit {max_bytes} bytes)."
+            f"{relative} is too large to edit this way " f"(limit {max_bytes} bytes)."
         )
     with open(absolute, "rb") as handle:
         if b"\x00" in handle.read(_BINARY_SNIFF_BYTES):
@@ -95,14 +120,38 @@ def replace_exactly_once(before_text, old_text, new_text):
     means the model is working from a stale or imagined copy of the file;
     text that is there several times means the proposal does not say which
     place it means. Both are refused, each with what would fix it.
+
+    Parameters
+    ----------
+    before_text : str
+        The file's current text.
+    old_text : str
+        The exact text to replace.
+    new_text : str
+        The replacement.
+
+    Returns
+    -------
+    str
+        The text after the one replacement.
+
+    Raises
+    ------
+    ProjectEditError
+        When ``old_text`` is empty, equals ``new_text``, or does not occur
+        exactly once.
     """
+    # An empty quote would match everywhere; it is only valid for new files.
     if not old_text:
         raise ProjectEditError(
             "`old_text` is empty. To change an existing file, quote the exact "
             "text to replace; an empty `old_text` is only for a new file."
         )
     if old_text == new_text:
-        raise ProjectEditError("`old_text` and `new_text` are the same; nothing would change.")
+        raise ProjectEditError(
+            "`old_text` and `new_text` are the same; nothing would change."
+        )
+    # Count the occurrences: zero and several are both refused.
     count = before_text.count(old_text)
     if count == 0:
         raise ProjectEditError(
@@ -127,7 +176,27 @@ def resolve_project_edit(root, args, read_text):
 
     Returns ``{"relative", "absolute", "is_new_file", "before_text",
     "after_text"}``.
+
+    Parameters
+    ----------
+    root : str
+        The project root edits may reach.
+    args : dict
+        The tool call's arguments.
+    read_text : callable
+        Returns the current text of a file from its absolute path.
+
+    Returns
+    -------
+    dict
+        The resolved target and the text before and after the edit.
+
+    Raises
+    ------
+    ProjectEditError
+        When the arguments or the target are not acceptable.
     """
+    # Both texts must be present as strings before anything else is checked.
     args = args if isinstance(args, dict) else {}
     old_text, new_text = args.get("old_text"), args.get("new_text")
     if not isinstance(old_text, str) or not isinstance(new_text, str):
@@ -136,6 +205,7 @@ def resolve_project_edit(root, args, read_text):
         )
     target = locate_edit_target(root, args.get("path"))
 
+    # A new file: no quote is allowed and the content must not be blank.
     if not target["exists"]:
         if old_text:
             raise ProjectEditError(
@@ -146,6 +216,8 @@ def resolve_project_edit(root, args, read_text):
             raise ProjectEditError("A new file needs some content in `new_text`.")
         before_text, after_text = "", new_text
     else:
+        # An existing file: replace the quoted text once in what the person
+        # currently sees.
         before_text = read_text(target["absolute"])
         after_text = replace_exactly_once(before_text, old_text, new_text)
 
@@ -165,17 +237,37 @@ def build_edit_observation(relative, accepted, total, is_new_file):
     rejection is not an invitation to send the same edit again, and an
     applied edit sits in the editor, unsaved, where the person can still
     change it.
+
+    Parameters
+    ----------
+    relative : str
+        The file's path relative to the project root.
+    accepted : int
+        Number of changes the person accepted.
+    total : int
+        Number of changes in the proposal.
+    is_new_file : bool
+        Whether the proposal creates the file.
+
+    Returns
+    -------
+    str
+        The sentence sent back to the model.
     """
+    # Nothing accepted: tell the model not to retry the same edit.
     if accepted == 0:
         return (
             f"The user reviewed the proposed edit to {relative} and rejected it. "
             "Nothing was changed. Do not propose the same edit again; ask what "
             "they would prefer, or answer without editing."
         )
+    # A new file is either created whole or not at all.
     if is_new_file:
         return f"The user accepted the proposal: {relative} was created and opened in the editor."
+    # Say whether all changes or only some were applied.
     amount = (
-        f"applied all {total} changes" if accepted == total
+        f"applied all {total} changes"
+        if accepted == total
         else f"applied {accepted} of {total} changes and rejected the rest"
     )
     return (
@@ -191,6 +283,22 @@ def build_edit_result(proposal, root, accepted, total):
     model asked, the person decided, and ``outcome`` says what they decided
     in the words of ``build_edit_observation``. A refusal (bad proposal,
     changed document) is an error envelope instead, built by the caller.
+
+    Parameters
+    ----------
+    proposal : dict
+        The resolved proposal from :func:`resolve_project_edit`.
+    root : str
+        The project root.
+    accepted : int
+        Number of changes the person accepted.
+    total : int
+        Number of changes in the proposal.
+
+    Returns
+    -------
+    dict
+        The tool result envelope sent back to the model.
     """
     return {
         "ok": True,
@@ -219,14 +327,33 @@ def describe_edit_notice(request, result):
     edit that it sits unsaved in the editor. Returns ``{"level", "text"}``;
     a refusal is a warning with its reason, anything the person decided is
     information.
+
+    Parameters
+    ----------
+    request : dict or None
+        The tool request, used for the path when the result has none.
+    result : dict
+        The tool result envelope.
+
+    Returns
+    -------
+    dict
+        ``level`` (``"warning"`` or ``"info"``) and the notice ``text``.
     """
+    # Name the file from the result, then the request, then generically.
     payload = result.get("payload") or {}
-    path = payload.get("path") or ((request or {}).get("args") or {}).get("path") or "a file"
+    path = (
+        payload.get("path")
+        or ((request or {}).get("args") or {}).get("path")
+        or "a file"
+    )
+    # A refused proposal is a warning that carries its reason.
     if not result.get("ok"):
         return {
             "level": "warning",
             "text": f"Proposed edit to {path} not applied: {result.get('error', '')}".rstrip(),
         }
+    # Otherwise describe what the person decided.
     accepted, total = payload.get("accepted", 0), payload.get("total", 0)
     if not accepted:
         text = f"Edit to {path} proposed and rejected; nothing changed."

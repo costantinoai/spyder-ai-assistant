@@ -36,7 +36,6 @@ from qtpy.QtWidgets import (
 from spyder_ai_assistant.utils.ui_stylesheet import apply_dialog_theme
 from spyder_ai_assistant.utils.ui_tokens import MONO_FONT_CANDIDATES, resolve_font
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -50,15 +49,31 @@ class SkillScriptDialog(QDialog):
     """Confirm one skill script run, optionally remembering the answer."""
 
     def __init__(self, resolved, limits=(30, 65_536), tokens=None, parent=None):
+        """Build the confirmation for one resolved script run.
+
+        Parameters
+        ----------
+        resolved : dict
+            The resolved run: skill, source, paths, interpreter, argv, root
+            and the script's text.
+        limits : tuple
+            ``(timeout in seconds, maximum output bytes)``.
+        tokens : dict, optional
+            Design tokens for the dialog's look.
+        parent : QWidget, optional
+            The Qt parent.
+        """
         super().__init__(parent)
         self.setWindowTitle("Run a skill script?")
         self.resize(680, 620)
         apply_dialog_theme(self, tokens)
 
+        # Closing without a button press counts as cancelled.
         self._resolved = resolved
         self._choice = RESULT_CANCELLED
         timeout, max_bytes = limits
 
+        # Who asks, what exactly would run, the script itself, the choices.
         layout = QVBoxLayout(self)
         layout.addWidget(self._build_intro(resolved))
         layout.addWidget(self._build_details_group(resolved, timeout, max_bytes))
