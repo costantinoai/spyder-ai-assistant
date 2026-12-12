@@ -50,6 +50,10 @@
   move between changes from anywhere in the dialog
 - if the document changed between the review and the confirmation, nothing
   is applied and the transcript says so
+- **@ file mentions** (issue #4). Type @ in the chat box to pick a project
+  file (open files first); its text goes to the model with the message, and
+  a notice under the message says what was attached or why not. Ctrl+Shift+M
+  in the editor mentions the selected lines (`@file.py:12-30`)
 - **Inline prompt** (issue #4). Ctrl+K in the editor, or **AI: Edit with
   Prompt...** in its context menu, opens a box under the code: type what you
   want changed to the selection, the function around the cursor, or the
