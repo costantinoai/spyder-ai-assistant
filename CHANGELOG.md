@@ -50,6 +50,16 @@
   move between changes from anywhere in the dialog
 - if the document changed between the review and the confirmation, nothing
   is applied and the transcript says so
+- **The model proposes edits to your files** (issue #1). Asked for a change,
+  the chat model can name a file, the exact text to replace and the new
+  text; you review it change by change in the same dialog as `Apply...` and
+  accept all, part or none. Accepted changes go into the editor as one undo
+  step and are not saved; a new file is created only when accepted. Edits
+  reach the open Spyder project, or else the git repository of the current
+  file, never `.git`, environments or editor settings. Each proposal and its
+  outcome is a notice in the transcript and is restored with the session.
+  On by default; **Assistant Settings > Advanced > Project access** turns it
+  off, and it needs project access to be on
 
 ### Changed
 
@@ -77,6 +87,14 @@
 
 ### Fixed
 
+- A turn that kept requesting tools past the per-turn limit left the prompt
+  without an answer in the saved history. The exchange is now closed with
+  the error, so a restore shows what happened and Regenerate still retries.
+- When a skill script was declined, the model was not told why and could
+  ask again; the refusal now reaches it.
+- Embedding models (such as `bge-m3`) were offered as chat and completion
+  models, and with the default chat model missing the pane picked one. Only
+  models Ollama reports as able to generate text are listed now.
 - Streaming updates are batched, at most about 30 a second, and preserve
   the reader's scroll position. Following the reply uses the final layout
   height, and the scroll-to-bottom button resumes following.
