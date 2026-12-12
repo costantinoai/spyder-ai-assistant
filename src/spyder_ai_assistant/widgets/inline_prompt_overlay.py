@@ -51,9 +51,10 @@ class InlinePromptOverlay(QFrame):
         self.input = QLineEdit(self)
         self.input.setPlaceholderText("Describe the change, then Enter")
         self.input.setAccessibleName("Instruction for the assistant")
-        self.input.returnPressed.connect(self._submit)
-        # Esc is read from the input itself: the editor under the overlay has
-        # its own Esc handling, and the box must answer first.
+        # Enter and Esc are read from the input itself and stopped there.
+        # The box is a child of the editor: QLineEdit lets Enter travel on to
+        # its parent after returnPressed, so sending would also have typed a
+        # newline into the code, and the editor has its own Esc handling.
         self.input.installEventFilter(self)
         row.addWidget(self.input, stretch=1)
         self.cancel_button = QPushButton("Cancel", self)
@@ -139,12 +140,15 @@ class InlinePromptOverlay(QFrame):
             self.sig_submitted.emit(text)
 
     def eventFilter(self, watched, event):
-        """Esc on the input: cancel a running request, else close the box."""
-        if (
-            watched is self.input
-            and event.type() == QEvent.KeyPress
-            and event.key() == Qt.Key_Escape
-        ):
+        """Keys of the input: Enter sends; Esc cancels a running request,
+        else closes the box. Both are stopped here so the editor never sees
+        them."""
+        if watched is not self.input or event.type() != QEvent.KeyPress:
+            return super().eventFilter(watched, event)
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self._submit()
+            return True
+        if event.key() == Qt.Key_Escape:
             if self.property("state") == "busy":
                 self.sig_cancel_requested.emit()
             else:
