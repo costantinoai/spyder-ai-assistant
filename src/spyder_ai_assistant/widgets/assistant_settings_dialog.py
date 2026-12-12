@@ -594,6 +594,23 @@ class AssistantSettingsDialog(QDialog):
             "current file's folder), with size caps; also exposed as MCP tools."
         )
         access_form.addRow(self.project_tools_checkbox)
+
+        self.project_edits_checkbox = QCheckBox(
+            "Let the assistant propose edits to project files",
+            access_group,
+        )
+        self.project_edits_checkbox.setToolTip(
+            "You review every proposed edit change by change and approve or "
+            "reject it; nothing is written without that. Accepted changes go "
+            "into the editor unsaved. Limited to the open project, or the git "
+            "repository of the current file."
+        )
+        access_form.addRow(self.project_edits_checkbox)
+        # Edits are a step beyond reading: without project access the box
+        # has no effect, so it is greyed rather than left looking active.
+        self.project_tools_checkbox.toggled.connect(
+            self.project_edits_checkbox.setEnabled
+        )
         return access_group
 
     def _build_skills_group(self, parent):
@@ -1053,6 +1070,8 @@ class AssistantSettingsDialog(QDialog):
         self.manual_only_checkbox.setChecked(settings["completion_manual_only"])
         self._refresh_ghost_timing_enabled()
         self.project_tools_checkbox.setChecked(settings["project_tools_enabled"])
+        self.project_edits_checkbox.setChecked(settings["project_edits_enabled"])
+        self.project_edits_checkbox.setEnabled(settings["project_tools_enabled"])
         self.skills_enabled_checkbox.setChecked(settings["skills_enabled"])
         self.skill_extra_dirs_edit.setPlainText(settings["skill_extra_dirs"])
         self.skill_max_body_spin.setValue(settings["skill_max_body_chars"])
@@ -1223,6 +1242,7 @@ class AssistantSettingsDialog(QDialog):
             "completions_enabled": bool(self.completions_enabled_checkbox.isChecked()),
             "completion_manual_only": bool(self.manual_only_checkbox.isChecked()),
             "project_tools_enabled": bool(self.project_tools_checkbox.isChecked()),
+            "project_edits_enabled": bool(self.project_edits_checkbox.isChecked()),
             "skills_enabled": bool(self.skills_enabled_checkbox.isChecked()),
             "skill_extra_dirs": self.skill_extra_dirs_edit.toPlainText(),
             "skill_max_body_chars": int(self.skill_max_body_spin.value()),

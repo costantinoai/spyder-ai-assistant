@@ -126,6 +126,10 @@ DEFAULT_SKILL_MAX_BODY_CHARS = DEFAULT_MAX_SKILL_BODY_CHARS
 # A skill may ship scripts. Running one always needs explicit confirmation,
 # so the switch controls whether the model may ask at all.
 DEFAULT_SKILL_SCRIPTS_ENABLED = True
+# The chat model may propose edits to project files. Every edit waits for the
+# person's review, so this switch controls whether the model may ask at all
+# (on by default: the user's decision of 2026-12-02).
+DEFAULT_PROJECT_EDITS_ENABLED = True
 DEFAULT_SKILL_SCRIPT_TIMEOUT_S = 30
 DEFAULT_SKILL_SCRIPT_MAX_BYTES = 65_536
 
@@ -141,6 +145,7 @@ ASSISTANT_CONF_DEFAULTS = {
     "completion_model": DEFAULT_COMPLETION_MODEL,
     "mcp_enabled": True,
     "project_tools_enabled": True,
+    "project_edits_enabled": DEFAULT_PROJECT_EDITS_ENABLED,
     "mcp_host": DEFAULT_MCP_HOST,
     "mcp_port": DEFAULT_MCP_PORT,
     # Stored as "temperature x10" for the current preferences UI.
@@ -366,6 +371,7 @@ class AssistantSettings:
     completion_model: str = DEFAULT_COMPLETION_MODEL
     mcp_enabled: bool = True
     project_tools_enabled: bool = True
+    project_edits_enabled: bool = DEFAULT_PROJECT_EDITS_ENABLED
     mcp_host: str = DEFAULT_MCP_HOST
     mcp_port: int = DEFAULT_MCP_PORT
     chat_temperature: int = 5
@@ -456,6 +462,10 @@ class AssistantSettings:
             ),
             project_tools_enabled=_normalize_bool(
                 values.get("project_tools_enabled", True),
+            ),
+            project_edits_enabled=_normalize_bool(
+                values.get("project_edits_enabled", DEFAULT_PROJECT_EDITS_ENABLED),
+                DEFAULT_PROJECT_EDITS_ENABLED,
             ),
             native_popup_policy=_normalize_choice(
                 values.get("native_popup_policy", DEFAULT_NATIVE_POPUP_POLICY),

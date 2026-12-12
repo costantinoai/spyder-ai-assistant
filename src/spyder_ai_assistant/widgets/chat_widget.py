@@ -2286,11 +2286,21 @@ class ChatWidget(PluginMainWidget):
         # seven numbered imperative rules -- a small local model meeting the
         # skill after them tends to read it as more tool protocol.
         skill_block = self._active_skill_block(session)
+        # The model is told about proposing edits only when it may make
+        # them: edits need project access as well as their own switch.
+        project_tools = bool(self.get_conf("project_tools_enabled", default=True))
+        project_edits = project_tools and bool(
+            self.get_conf("project_edits_enabled", default=True)
+        )
+        bridge_block = build_runtime_bridge_instructions(
+            include_project_tools=project_tools,
+            include_project_edits=project_edits,
+        )
         system_prompt = (
             f"{system_prompt}\n\n"
             f"{build_chat_prompt_preset_block(preset_id)}\n\n"
             f"{skill_block}"
-            f"{build_runtime_bridge_instructions(include_project_tools=bool(self.get_conf('project_tools_enabled', default=True)))}"
+            f"{bridge_block}"
         )
         logger.debug(
             "Building chat system prompt with preset %s and skill %s for session %s",
