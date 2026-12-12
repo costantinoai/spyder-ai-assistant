@@ -154,6 +154,10 @@ ASSISTANT_CONF_DEFAULTS = {
     "completion_model": DEFAULT_COMPLETION_MODEL,
     "mcp_enabled": True,
     "project_tools_enabled": True,
+    # Local OpenAI-compatible servers (llama.cpp, LM Studio, vLLM, ...) found
+    # on refresh, plus URLs the person adds, one per line (ledger 24).
+    "discover_local_servers": True,
+    "discovery_extra_urls": "",
     "project_edits_enabled": DEFAULT_PROJECT_EDITS_ENABLED,
     "mcp_host": DEFAULT_MCP_HOST,
     "mcp_port": DEFAULT_MCP_PORT,
@@ -382,6 +386,8 @@ class AssistantSettings:
     completion_model: str = DEFAULT_COMPLETION_MODEL
     mcp_enabled: bool = True
     project_tools_enabled: bool = True
+    discover_local_servers: bool = True
+    discovery_extra_urls: str = ""
     project_edits_enabled: bool = DEFAULT_PROJECT_EDITS_ENABLED
     mcp_host: str = DEFAULT_MCP_HOST
     mcp_port: int = DEFAULT_MCP_PORT
@@ -476,6 +482,10 @@ class AssistantSettings:
             project_tools_enabled=_normalize_bool(
                 values.get("project_tools_enabled", True),
             ),
+            discover_local_servers=_normalize_bool(
+                values.get("discover_local_servers", True), True
+            ),
+            discovery_extra_urls=_normalize_string(values.get("discovery_extra_urls", "")),
             project_edits_enabled=_normalize_bool(
                 values.get("project_edits_enabled", DEFAULT_PROJECT_EDITS_ENABLED),
                 DEFAULT_PROJECT_EDITS_ENABLED,
@@ -736,6 +746,8 @@ class AssistantSettings:
             "provider_profiles": self.provider_profiles_list(),
             "openai_compatible_base_url": self.openai_compatible_base_url,
             "openai_compatible_api_key": self.openai_compatible_api_key,
+            "discover_local_servers": self.discover_local_servers,
+            "discovery_extra_urls": self.discovery_extra_urls,
         }
 
     def completion_provider_settings(self):
