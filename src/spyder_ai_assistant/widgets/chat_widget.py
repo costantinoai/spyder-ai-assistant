@@ -1471,10 +1471,6 @@ class ChatWidget(PluginMainWidget):
                 self._assistant_settings_dialog = None
             dialog.deleteLater()
 
-    def _chat_temperature_conf_value(self):
-        """Return one safe config-backed chat temperature source value."""
-        return self._assistant_settings().chat_temperature
-
     def _chat_option_metadata(self, session=None):
         """Return resolved request options plus source metadata for one tab."""
         session = session or self._active_session

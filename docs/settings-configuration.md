@@ -220,8 +220,9 @@ Action prompts support `{filename}` and `{code}` placeholders.
 Settings changes propagate immediately through Spyder's `@on_conf_change`
 decorator system:
 
-- **Appearance keys** -> `plugin._propagate_appearance_setting()` ->
-  `ChatWidget.update_all_display_appearance()` -> each `ChatDisplay.update_appearance()`
+- **Appearance keys** -> `plugin.on_appearance_option_changed()` collects a burst ->
+  `plugin._flush_appearance_settings()` -> `ChatWidget.update_all_display_appearance()`
+  -> each tab's `MessageList.update_appearance()`
 - **Behavior keys** -> `GhostTextManager.update_timing()` on each editor's manager
 - **Completion keys** -> `_sync_completion_provider_settings()` on the completion provider
 - **Provider keys** -> `_refresh_chat_provider_settings()` -> model rediscovery

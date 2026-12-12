@@ -161,11 +161,6 @@ def is_project_edit_tool(tool):
     return str(tool or "") in PROJECT_EDIT_TOOL_NAMES
 
 
-def is_skill_tool(tool):
-    """Return whether ``tool`` reads the attached skill's own files."""
-    return tool_family(tool) == FAMILY_SKILL
-
-
 def describe_tool_activity(tool):
     """Return a short status line for one in-flight tool call.
 

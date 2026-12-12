@@ -198,15 +198,6 @@ def classify_skills(skills, state):
     return grouped
 
 
-def enrolled_skills(skills, state):
-    """Return just the invocable skills, in discovery order.
-
-    The one function the ``/`` popup and the prompt builder need, so neither
-    has to know how the grouping works.
-    """
-    return classify_skills(skills, state)["enrolled"]
-
-
 def record_decision(state, record, decision):
     """Record one enrol/decline decision. Returns the updated state.
 
@@ -248,19 +239,6 @@ def record_decisions(state, records, decision):
     updated = _normalize_enrolment_state(state or {})
     for record in records or ():
         updated = record_decision(updated, record, decision)
-    return updated
-
-
-def forget_skill(state, record):
-    """Drop a skill's decision so it is offered again. Returns new state.
-
-    Used by the Manage Skills dialog's reset, not by discovery: a skill whose
-    directory has merely gone missing keeps its record, so that reconnecting an
-    external drive or reopening a project does not re-ask about skills the user
-    already judged.
-    """
-    updated = _normalize_enrolment_state(state or {})
-    updated["skills"].pop(skill_key(record), None)
     return updated
 
 

@@ -238,22 +238,3 @@ def install_skill_from_archive(archive_path, install_dir, overwrite=False):
             shutil.rmtree(staging, ignore_errors=True)
 
 
-def uninstall_skill(directory, install_dir):
-    """Delete one installed skill. Only ever inside the plugin's own directory.
-
-    A skill discovered in Claude's or Codex's directory belongs to that tool;
-    removing it is not this plugin's business, and the enrolment file already
-    offers "ignore" for skills the user does not want to see.
-    """
-    real_directory = os.path.realpath(directory)
-    real_install_dir = os.path.realpath(install_dir)
-
-    if not real_directory.startswith(real_install_dir + os.sep):
-        raise SkillInstallError(
-            "That skill was not installed by this plugin, so it is not "
-            "removed from here. Ignore it instead."
-        )
-
-    shutil.rmtree(real_directory)
-    logger.info("Uninstalled skill at %s", real_directory)
-    return True

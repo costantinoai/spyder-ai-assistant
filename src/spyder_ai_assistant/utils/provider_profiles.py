@@ -105,15 +105,6 @@ def build_profile_provider_id(provider_kind, profile_id=""):
     return provider_kind or PROVIDER_KIND_OLLAMA
 
 
-def parse_profile_provider_id(provider_id):
-    """Split one concrete provider id into kind and profile id."""
-    normalized = str(provider_id or "").strip()
-    if ":" not in normalized:
-        return normalized or PROVIDER_KIND_OLLAMA, ""
-    provider_kind, profile_id = normalized.split(":", 1)
-    return provider_kind.strip() or PROVIDER_KIND_OLLAMA, profile_id.strip()
-
-
 def resolve_preferred_profile(profiles, profile_id=""):
     """Return the preferred enabled compatible profile, if any."""
     normalized_profile_id = str(profile_id or "").strip()

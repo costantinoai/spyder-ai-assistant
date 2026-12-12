@@ -193,25 +193,6 @@ def record_script_trust(state, absolute_path, digest, skill_name=""):
     return updated
 
 
-def forget_script_trust(state, absolute_path=None, skill_name=None):
-    """Drop approvals, by script or for a whole skill. Returns the new state.
-
-    Used by the Manage Skills dialog's reset, so a user who changes their mind
-    about a skill can revoke what they allowed it to run without hunting
-    through a JSON file.
-    """
-    updated = _normalize_trust_state(state or {})
-    if absolute_path:
-        updated["scripts"].pop(os.path.realpath(absolute_path), None)
-    if skill_name:
-        updated["scripts"] = {
-            key: entry
-            for key, entry in updated["scripts"].items()
-            if entry.get("skill") != skill_name
-        }
-    return updated
-
-
 # --- resolving a request --------------------------------------------------
 
 def resolve_skill_script(record, relative, arguments=()):

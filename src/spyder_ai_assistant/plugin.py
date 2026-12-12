@@ -2577,14 +2577,6 @@ class AIChatPlugin(SpyderDockablePlugin):
         self._pending_appearance = {}
         self.get_widget().update_all_display_appearance(**settings)
 
-    def _propagate_appearance_setting(self, key, value):
-        """Push a single appearance setting to all active chat displays."""
-        try:
-            widget = self.get_widget()
-        except Exception:
-            return
-        widget.update_all_display_appearance(**{key: value})
-
     # --- Behavior config change handlers ---
     # These propagate ghost text options to all editor ghost text managers.
 
