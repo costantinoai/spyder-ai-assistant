@@ -64,6 +64,7 @@ from spyder_ai_assistant.widgets.skill_script_dialog import (
     build_script_refusal,
 )
 from spyder_ai_assistant.utils.context_service import EditorContextService
+from spyder_ai_assistant.utils.project_files import enclosing_git_repo
 from spyder_ai_assistant.utils.spyder_plugins import (
     find_open_editor,
     resolve_editor_target,
@@ -76,7 +77,6 @@ from spyder_ai_assistant.utils.project_edits import (
     resolve_project_edit,
 )
 from spyder_ai_assistant.utils.project_tools import (
-    git_toplevel,
     ProjectToolsService,
     dispatch_chat_tool_request,
 )
@@ -656,12 +656,13 @@ class AIChatPlugin(SpyderDockablePlugin):
         Narrower than the read tools' root on purpose (the user's decision of
         2026-12-12). Reading falls back to the current file's folder, which
         can be the home folder; edits fall back only to the git repository
-        that holds the current file, and to nothing when there is none.
+        that holds the current file, and to nothing when there is none or
+        when it is the home folder or above it (``enclosing_git_repo``).
         """
         root, filename = self._open_project_and_file()
         if root:
             return root
-        return git_toplevel(os.path.dirname(filename)) if filename else ""
+        return enclosing_git_repo(os.path.dirname(filename)) if filename else ""
 
     def _read_project_edit_text(self, absolute):
         """Return the text a proposed edit is made against.
