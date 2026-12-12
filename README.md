@@ -54,6 +54,12 @@ Restart Spyder, open **View > Panes > AI Chat** and pick your model from the dro
 
 The chat sees your current file, cursor, selection and open tabs. Code blocks in answers have **Copy** and **Apply...**. Apply shows the change first, split into its separate edits: accept or reject each one, then it inserts at the cursor, replaces the selection, or replaces the function or class of the same name. Nothing touches the editor before you confirm, and one undo reverts it. Right-click a selection for **Ask AI**, **AI: Explain**, **AI: Fix** and **AI: Add Docstring**.
 
+Press **Ctrl+K** in the editor (or right-click, **AI: Edit with Prompt...**) and type what you want changed: it applies to the selection, else the function around the cursor, else the line. The answer opens in the same review as **Apply...**, and the chat stays as it was. Esc closes the box or cancels a running request.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/inline-prompt.png" width="560" alt="The inline prompt box open in the editor under load_config, with an instruction typed">
+</p>
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/apply-preview.png" width="560" alt="Apply dialog listing the changes of a proposed edit, each with a checkbox, above the removed and added lines">
 </p>
