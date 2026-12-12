@@ -901,6 +901,16 @@ class ChatWidget(PluginMainWidget):
             self._on_error(payload)
             return
 
+        if action == "limit":
+            # Stopped at the tool-call limit: the exchange is closed with
+            # the error, so the prompt does not dangle in the history.
+            self._turn_ctrl.close_turn_at_limit(session, payload)
+            self._notify_session_state_changed("turn-limit")
+            self._turn_ctrl.finish_turn()
+            self._set_generating(False)
+            self.status_label.setText("Error")
+            return
+
         if action == "runtime_continue":
             self._dispatch_messages(
                 session,
@@ -933,9 +943,13 @@ class ChatWidget(PluginMainWidget):
 
         if session:
             session.display.finish_assistant_message()
-            session.messages.append({
-                "role": "assistant", "content": payload
-            })
+            reply = {"role": "assistant", "content": payload}
+            # What the turn showed about proposed edits is saved with the
+            # reply, so a restored session shows it again.
+            notices = self._turn_ctrl.turn_notices()
+            if notices:
+                reply["notices"] = notices
+            session.messages.append(reply)
             session.touch()
             self._refresh_session_title(session)
             self._notify_session_state_changed("assistant-response")
@@ -2272,11 +2286,21 @@ class ChatWidget(PluginMainWidget):
         # seven numbered imperative rules -- a small local model meeting the
         # skill after them tends to read it as more tool protocol.
         skill_block = self._active_skill_block(session)
+        # The model is told about proposing edits only when it may make
+        # them: edits need project access as well as their own switch.
+        project_tools = bool(self.get_conf("project_tools_enabled", default=True))
+        project_edits = project_tools and bool(
+            self.get_conf("project_edits_enabled", default=True)
+        )
+        bridge_block = build_runtime_bridge_instructions(
+            include_project_tools=project_tools,
+            include_project_edits=project_edits,
+        )
         system_prompt = (
             f"{system_prompt}\n\n"
             f"{build_chat_prompt_preset_block(preset_id)}\n\n"
             f"{skill_block}"
-            f"{build_runtime_bridge_instructions(include_project_tools=bool(self.get_conf('project_tools_enabled', default=True)))}"
+            f"{bridge_block}"
         )
         logger.debug(
             "Building chat system prompt with preset %s and skill %s for session %s",

@@ -84,7 +84,15 @@ Ask about an error or a variable and the model can read the latest traceback, re
 
 ### Project files and git
 
-When asked, the model can list, read and search files in your project and look at `git status`, diffs and recent commits. Access is read-only, stays inside the project folder and skips `.git`, virtual environments and build output. Turn it off in **Assistant Settings > Advanced > Project access**.
+When asked, the model can list, read and search files in your project and look at `git status`, diffs and recent commits. Reading stays inside the project folder and skips `.git`, virtual environments and build output. Turn it off in **Assistant Settings > Advanced > Project access**.
+
+### Edits the model proposes
+
+Ask for a change and the model can propose an edit to a file in your project. You review it change by change, as with **Apply...**, and accept all of it, part of it, or none. Accepted changes go into the editor as one undo step and the file is left unsaved, so you can check it, or review it with git, before saving. A new file is created only when you accept it. Edits reach only the open Spyder project, or the git repository of the current file, and never `.git`, environments or editor settings. Each proposal and what you decided stay in the conversation. Turn it off in **Assistant Settings > Advanced > Project access**.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/proposed-edit.png" width="560" alt="Review of an edit the model proposes to weather_stats.py: two changes, an added import and a check for a missing file, each with a checkbox">
+</p>
 
 ### Skills
 

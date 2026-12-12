@@ -43,7 +43,11 @@ from spyder_ai_assistant.utils.context import (
 )
 from spyder_ai_assistant.utils.background_tools import BackgroundToolExecutor
 from spyder_ai_assistant.utils.bounded_process import run_bounded_command
-from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_RUN_SCRIPT
+from spyder_ai_assistant.utils.tool_protocol import (
+    TOOL_PROJECT_PROPOSE_EDIT,
+    TOOL_SKILL_RUN_SCRIPT,
+    is_project_edit_tool,
+)
 from spyder_ai_assistant.utils.skill_scripts import (
     SkillScriptError,
     bounded_script_limits,
@@ -60,7 +64,18 @@ from spyder_ai_assistant.widgets.skill_script_dialog import (
     build_script_refusal,
 )
 from spyder_ai_assistant.utils.context_service import EditorContextService
-from spyder_ai_assistant.utils.spyder_plugins import safe_get_plugin
+from spyder_ai_assistant.utils.project_files import enclosing_git_repo
+from spyder_ai_assistant.utils.spyder_plugins import (
+    find_open_editor,
+    resolve_editor_target,
+    safe_get_plugin,
+)
+from spyder_ai_assistant.utils.project_edits import (
+    ProjectEditError,
+    build_edit_result,
+    locate_edit_target,
+    resolve_project_edit,
+)
 from spyder_ai_assistant.utils.project_tools import (
     ProjectToolsService,
     dispatch_chat_tool_request,
@@ -78,13 +93,17 @@ from spyder_ai_assistant.utils.assistant_settings import (
     GHOST_TEXT_OPTION_KEYS,
     AssistantSettings,
 )
-from spyder_ai_assistant.utils.code_apply import apply_reviewed_change
+from spyder_ai_assistant.utils.code_apply import (
+    apply_hunks_to_editor,
+    apply_reviewed_change,
+)
 from spyder_ai_assistant.utils.logging import configure_package_logging
 from spyder_ai_assistant.utils.ui_tokens import ghost_palette
 from spyder_ai_assistant.utils.runtime_context import RuntimeContextService
 from spyder_ai_assistant.widgets.chat_widget import ChatWidget
 from spyder_ai_assistant.widgets.config_page import AIChatConfigPage
 from spyder_ai_assistant.widgets.code_apply_dialog import CodeApplyDialog
+from spyder_ai_assistant.widgets.project_edit_dialog import ProjectEditDialog
 from spyder_ai_assistant.widgets.ghost_text import GhostTextManager
 
 logger = logging.getLogger(__name__)
@@ -155,6 +174,11 @@ class _ManualCompletionShortcutFilter(QObject):
             source="app_keypress"
         )
         return True
+
+
+def _lower_first(text):
+    """Return ``text`` with its first letter in lower case, to go mid-sentence."""
+    return text[:1].lower() + text[1:]
 
 
 class AIChatPlugin(SpyderDockablePlugin):
@@ -301,6 +325,8 @@ class AIChatPlugin(SpyderDockablePlugin):
         # True while a script confirmation is on screen; a second request
         # is refused rather than stacking a dialog on the first.
         self._skill_script_dialog_open = False
+        # One proposed file edit under review at a time, like scripts.
+        self._project_edit_dialog_open = False
         self._background_tools = BackgroundToolExecutor(self)
         # Skills: the widget owns the controller, but only the plugin can
         # reach Spyder's project plugin and the worker pool, so both are
@@ -485,14 +511,24 @@ class AIChatPlugin(SpyderDockablePlugin):
         )
         return self._mcp_server.start(block=False)
 
+    def _open_project_and_file(self):
+        """Return ``(project_root, current_filename)``, each "" when absent.
+
+        What Spyder has open, read once for the two roots below: the read
+        tools' and the edits', which differ only in their fallback.
+        """
+        project = self._context_service.get_project_tree() or {}
+        current = self._context_service.get_current_file() or {}
+        return (
+            str(project.get("project_path", "") or ""),
+            str(current.get("filename", "") or current.get("file", "") or ""),
+        )
+
     def _resolve_project_tools_root(self):
         """Project root for file/git tools: active project, else file folder."""
-        project = self._context_service.get_project_tree() or {}
-        root = str(project.get("project_path", "") or "")
+        root, filename = self._open_project_and_file()
         if root:
             return root
-        current = self._context_service.get_current_file() or {}
-        filename = str(current.get("filename", "") or current.get("file", "") or "")
         return os.path.dirname(filename) if filename else ""
 
     def _execute_chat_tool_request(self, request, on_result):
@@ -532,7 +568,15 @@ class AIChatPlugin(SpyderDockablePlugin):
         here on the GUI thread; the file walking, searching and git calls
         are handed to a worker and the observation is delivered back on the
         GUI thread once it finishes.
+
+        A proposed edit is the exception: it needs the person's review, so
+        it is routed to the confirmation path instead.
         """
+        if is_project_edit_tool((request or {}).get("tool", "")):
+            # A proposed edit is not run: it is shown to the person, who
+            # decides. It takes the confirmation path, never the worker.
+            return self._request_project_edit(request, on_result)
+
         prepared = self._project_tools.prepare_request(request)
         if prepared.result is not None:
             # Disabled, no project root, or an unknown tool: there is
@@ -545,6 +589,180 @@ class AIChatPlugin(SpyderDockablePlugin):
         self._background_tools.submit(
             partial(self._project_tools.run_prepared, prepared),
             partial(self._deliver_project_tool_result, prepared, on_result),
+        )
+
+    def _request_project_edit(self, request, on_result):
+        """Show one edit the model proposes, if it can be shown at all.
+
+        Same shape as ``_request_skill_script_run``, for the same reasons:
+        the review opens from a zero-delay timer because this call arrives
+        mid-turn, one review is open at a time, and the only code that
+        changes a file or a buffer (``_write_project_edit``) is reached from
+        inside the accepted branch of ``_confirm_project_edit``.
+
+        A proposal that cannot be shown (switched off, malformed, a path
+        outside the project) is answered at once with an error the model
+        can act on, and nothing is opened.
+        """
+        # Edits are a step beyond reading: with project access switched off
+        # there is no access at all, whatever the edit setting says.
+        if not (
+            bool(self.get_conf("project_tools_enabled", True))
+            and bool(self.get_conf("project_edits_enabled", True))
+        ):
+            on_result(
+                self._project_tools.error_result(
+                    TOOL_PROJECT_PROPOSE_EDIT,
+                    "Proposing file edits is switched off in Assistant "
+                    "Settings (Advanced tab).",
+                )
+            )
+            return False
+
+        if self._project_edit_dialog_open:
+            # A second review stacked on the first would leave the person
+            # guessing which proposal they are answering.
+            on_result(
+                self._project_tools.error_result(
+                    TOOL_PROJECT_PROPOSE_EDIT,
+                    "Another proposed edit is already waiting for the user.",
+                )
+            )
+            return False
+
+        root = self._resolve_project_edit_root()
+        try:
+            proposal = resolve_project_edit(
+                root, (request or {}).get("args") or {}, self._read_project_edit_text
+            )
+        except ProjectEditError as error:
+            logger.info("Proposed edit refused before review: %s", error)
+            on_result(
+                self._project_tools.error_result(
+                    TOOL_PROJECT_PROPOSE_EDIT, str(error), root=root
+                )
+            )
+            return False
+
+        logger.info(
+            "Showing a proposed edit to %s (new file: %s)",
+            proposal["relative"],
+            proposal["is_new_file"],
+        )
+        self._project_edit_dialog_open = True
+        QTimer.singleShot(
+            0, partial(self._confirm_project_edit, proposal, root, on_result)
+        )
+        return True
+
+    def _resolve_project_edit_root(self):
+        """The folder edits may reach: the open project, else the file's repo.
+
+        Narrower than the read tools' root on purpose (the user's decision of
+        2026-12-12). Reading falls back to the current file's folder, which
+        can be the home folder; edits fall back only to the git repository
+        that holds the current file, and to nothing when there is none or
+        when it is the home folder or above it (``enclosing_git_repo``).
+        """
+        root, filename = self._open_project_and_file()
+        if root:
+            return root
+        return enclosing_git_repo(os.path.dirname(filename)) if filename else ""
+
+    def _read_project_edit_text(self, absolute):
+        """Return the text a proposed edit is made against.
+
+        The editor buffer when the file is open, because that is what the
+        person sees and it may hold unsaved work; otherwise the file on
+        disk, read in text mode so its line endings come out as ``\\n``,
+        as they do from an editor buffer.
+        """
+        editor = find_open_editor(self.get_plugin(Plugins.Editor), absolute)
+        if editor is not None:
+            return editor.toPlainText()
+        with open(absolute, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+
+    def _confirm_project_edit(self, proposal, root, on_result):
+        """Open the review and hand the person's answer to the model."""
+        try:
+            dialog = self._create_project_edit_dialog(proposal)
+            confirmed = bool(dialog.exec_())
+            hunks = dialog.hunks()
+            accepted = dialog.accepted_hunk_indexes() if confirmed else set()
+        finally:
+            self._project_edit_dialog_open = False
+
+        if not accepted:
+            # Closed, rejected, or every change turned down: nothing is
+            # written, and the model is told not to send the same edit again.
+            logger.info("Proposed edit to %s rejected", proposal["relative"])
+            on_result(build_edit_result(proposal, root, 0, len(hunks)))
+            return
+
+        try:
+            self._write_project_edit(proposal, root, hunks, accepted)
+        except (ValueError, OSError) as error:
+            logger.warning(
+                "Accepted edit to %s not applied: %s", proposal["relative"], error
+            )
+            on_result(
+                self._project_tools.error_result(
+                    TOOL_PROJECT_PROPOSE_EDIT,
+                    # Read after "not applied:" in the transcript notice,
+                    # so it continues that sentence instead of repeating it.
+                    f"it was accepted, but {_lower_first(str(error))} Read "
+                    "the file again before proposing another edit.",
+                    root=root,
+                )
+            )
+            return
+        logger.info(
+            "Applied %d of %d changes to %s",
+            len(accepted),
+            len(hunks),
+            proposal["relative"],
+        )
+        on_result(build_edit_result(proposal, root, len(accepted), len(hunks)))
+
+    def _create_project_edit_dialog(self, proposal):
+        """Build the review dialog. Separated so a harness can drive it."""
+        widget = self.get_widget()
+        return ProjectEditDialog(
+            proposal, tokens=getattr(widget, "_ui_tokens", None), parent=widget
+        )
+
+    def _write_project_edit(self, proposal, root, hunks, accepted):
+        """Apply the accepted part of a proposal. Raises if it cannot.
+
+        Reached only from the accepted branch of ``_confirm_project_edit``.
+        The path is checked again first: the review can stay open for a
+        long time, and a folder swapped for a link meanwhile must not lead
+        the write out of the project. An existing file is changed in its
+        editor buffer, as one undo step, and left unsaved. A new file is
+        written to disk, then opened; it is refused if a file of that name
+        appeared while the review was open.
+        """
+        target = locate_edit_target(root, proposal["relative"])
+        if target["absolute"] != proposal["absolute"]:
+            raise ValueError("The path now leads somewhere else than it did.")
+
+        editor_plugin = self.get_plugin(Plugins.Editor)
+        if proposal["is_new_file"]:
+            absolute = proposal["absolute"]
+            os.makedirs(os.path.dirname(absolute), exist_ok=True)
+            # "x" creates or fails: a file made meanwhile is never overwritten.
+            with open(absolute, "x", encoding="utf-8") as handle:
+                handle.write(proposal["after_text"])
+            resolve_editor_target(editor_plugin, filename=absolute)
+            return
+
+        target = resolve_editor_target(editor_plugin, filename=proposal["absolute"])
+        if target["editor"] is None:
+            raise ValueError(target["error"])
+        # Refuses a buffer that is no longer the text the review showed.
+        apply_hunks_to_editor(
+            target["editor"], proposal["before_text"], hunks, accepted
         )
 
     def _submit_skill_tool_request(self, request, on_result):
@@ -672,10 +890,14 @@ class AIChatPlugin(SpyderDockablePlugin):
                         "tool": TOOL_SKILL_RUN_SCRIPT,
                         "source": "skill",
                         "root": resolved["root"],
-                        "payload": {"declined": True},
+                        # The refusal travels in the payload, which the
+                        # observation formatter prints for the model.
+                        "payload": {
+                            "declined": True,
+                            "outcome": build_script_refusal(resolved),
+                        },
                         "query_note": "declined by the user",
                         "error": "",
-                        "observation": build_script_refusal(resolved),
                     }
                 )
                 return

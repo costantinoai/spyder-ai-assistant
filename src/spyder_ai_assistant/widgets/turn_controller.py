@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 
 from spyder_ai_assistant.utils.runtime_bridge import (
@@ -11,7 +11,11 @@ from spyder_ai_assistant.utils.runtime_bridge import (
     format_runtime_observation,
     parse_runtime_request,
 )
-from spyder_ai_assistant.utils.tool_protocol import describe_tool_activity
+from spyder_ai_assistant.utils.project_edits import describe_edit_notice
+from spyder_ai_assistant.utils.tool_protocol import (
+    describe_tool_activity,
+    is_project_edit_tool,
+)
 from spyder_ai_assistant.utils.transcript import split_thinking
 
 logger = logging.getLogger(__name__)
@@ -34,6 +38,9 @@ class ChatTurnState:
     # itself as generating throughout, or the UI would re-enable Send and
     # let a second turn interleave with this one.
     awaiting_tool: bool = False
+    # What this turn showed in the transcript about proposed edits, kept so
+    # the reply it ends with can be saved with them and restored.
+    notices: list = field(default_factory=list)
 
 
 class TurnController:
@@ -76,6 +83,12 @@ class TurnController:
             return 0
         return self._pending_turn.tool_calls
 
+    def turn_notices(self):
+        """Return the notices the active turn has shown, oldest first."""
+        if self._pending_turn is None:
+            return []
+        return list(self._pending_turn.notices)
+
     @property
     def awaiting_tool(self):
         """Return whether the active turn is waiting on a tool call."""
@@ -93,13 +106,21 @@ class TurnController:
         *,
         tool_calls=0,
     ):
-        """Start one assistant turn using already prepared messages."""
+        """Start one assistant turn using already prepared messages.
+
+        ``tool_calls`` above zero means the same turn resumes after a tool
+        call: its notices carry over, so the reply it ends with is saved with
+        everything the turn showed. A new prompt starts with none.
+        """
+        previous = self._pending_turn
+        resumed = bool(tool_calls) and previous is not None and previous.session is session
         self._generating = True
         self._generating_session = session
         self._pending_turn = ChatTurnState(
             session=session,
             request_messages=list(request_messages),
             tool_calls=tool_calls,
+            notices=list(previous.notices) if resumed else [],
         )
         self._send_chat_emitter(
             provider,
@@ -111,10 +132,15 @@ class TurnController:
 
     @staticmethod
     def build_request_messages(session, system_prompt):
-        """Build the full request payload for one chat session."""
-        return [{"role": "system", "content": system_prompt}] + list(
-            session.messages or []
-        )
+        """Build the full request payload for one chat session.
+
+        Each message goes out as role and content only: the notices a reply
+        carries are for the person, and some providers refuse unknown keys.
+        """
+        return [{"role": "system", "content": system_prompt}] + [
+            {"role": message["role"], "content": message["content"]}
+            for message in session.messages or []
+        ]
 
     def regenerate_last_turn(self, session, system_prompt):
         """Prepare one regeneration request for the active chat tab."""
@@ -146,8 +172,10 @@ class TurnController:
         if session and runtime_request is not None:
             if self.pending_tool_calls > MAX_RUNTIME_TOOL_CALLS_PER_TURN:
                 session.display.discard_assistant_message()
-                return ("error", "The model kept requesting runtime inspection "
-                        "after reaching the turn limit. Try another prompt or model.")
+                # Its own action, so the caller closes the exchange with
+                # close_turn_at_limit instead of leaving the prompt dangling.
+                return ("limit", "The model kept requesting tools after "
+                        "reaching the turn limit. Try another prompt or model.")
             request_messages = self.handle_runtime_request(runtime_request, session)
             if request_messages is PENDING_RUNTIME_REQUEST:
                 return ("runtime_pending", None)
@@ -315,6 +343,15 @@ class TurnController:
         # so a model cannot create an unbounded hidden request loop.
         self._pending_turn.tool_calls += 1
         observation = format_runtime_observation(runtime_request, result)
+        if is_project_edit_tool(runtime_request.get("tool", "")):
+            # A proposed edit is the person's business as well as the
+            # model's: what happened to it is shown, and kept for the reply.
+            notice = describe_edit_notice(runtime_request, result)
+            self._pending_turn.notices.append(notice)
+            if notice["level"] == "warning":
+                session.display.append_warning(notice["text"])
+            else:
+                session.display.append_info(notice["text"])
         logger.info(
             "Continuing chat turn after runtime observation for %s (tool call %d/%d)",
             runtime_request.get("tool", "runtime.unknown"),
@@ -340,6 +377,20 @@ class TurnController:
         """Remove ``<think>`` blocks from one model response."""
         _thinking, response, _closed = split_thinking(text)
         return response.lstrip("\n")
+
+    def close_turn_at_limit(self, session, message):
+        """End a turn stopped at the tool-call limit, and say so.
+
+        The prompt is answered by an assistant entry with no text that
+        carries the turn's notices and the error, so the conversation stays
+        a sequence of exchanges: a restore shows what happened, the next
+        request does not start with two prompts in a row, and Regenerate
+        (which drops a trailing reply) still retries the prompt.
+        """
+        notices = self.turn_notices() + [{"level": "error", "text": message}]
+        session.display.append_error(message)
+        session.messages.append({"role": "assistant", "content": "", "notices": notices})
+        session.touch()
 
     def finish_turn(self):
         """Clear the active generation state."""

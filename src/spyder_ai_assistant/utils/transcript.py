@@ -46,6 +46,35 @@ STARTER_ACTIONS = (
 )
 
 
+def replay_messages(display, messages):
+    """Draw a saved conversation onto a transcript, message by message.
+
+    One loop for both transcripts, so a restored session reads the same in
+    either. A reply's notices (a proposed edit and its outcome, a turn
+    stopped at the limit) come before the reply, where they appeared while
+    it was being written. A reply with no text, which is how a stopped turn
+    is saved, shows its notices alone. Other roles are not drawn.
+    """
+    for message in messages or []:
+        role = message.get("role")
+        content = message.get("content", "")
+        if role == ROLE_USER:
+            display.append_user_message(content)
+        elif role == ROLE_ASSISTANT:
+            for notice in message.get("notices") or []:
+                _NOTICE_DRAWERS[notice["level"]](display, notice["text"])
+            if content:
+                display.append_assistant_message(content)
+
+
+# How each notice level is drawn, by the display's own method.
+_NOTICE_DRAWERS = {
+    "info": lambda display, text: display.append_info(text),
+    "warning": lambda display, text: display.append_warning(text),
+    "error": lambda display, text: display.append_error(text),
+}
+
+
 def next_stream_interval_ms(last_frame_cost_ms):
     """How long to wait before the next stream frame, given the last one's cost.
 

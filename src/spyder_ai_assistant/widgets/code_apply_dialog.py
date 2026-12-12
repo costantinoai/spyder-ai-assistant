@@ -1,7 +1,8 @@
-"""Review one chat-generated code change, hunk by hunk, before applying it.
+"""Review a change hunk by hunk before it reaches the editor.
 
-The dialog shows where the code would go (the apply mode) and takes the
-resulting change apart into hunks. Each hunk can be accepted or rejected;
+``HunkReviewDialog`` is the review itself. ``CodeApplyDialog`` adds where a
+code block from the chat would go (the apply mode). The resulting change is
+taken apart into hunks. Each hunk can be accepted or rejected;
 nothing reaches the editor until the person presses the apply button, and
 then only the accepted hunks do.
 """
@@ -100,91 +101,40 @@ class HunkReviewHighlighter(QSyntaxHighlighter):
             self.setFormat(0, len(text), self._removed)
 
 
-class CodeApplyDialog(QDialog):
-    """Preview one editor mutation before applying chat-generated code."""
+class HunkReviewDialog(QDialog):
+    """A change taken apart into hunks, each accepted or rejected.
 
-    def __init__(
-        self,
-        *,
-        filename,
-        document_text,
-        code,
-        cursor_position,
-        selection_start,
-        selection_end,
-        default_mode=None,
-        tokens=None,
-        parent=None,
-    ):
+    The shared part of every review: the count of changes that will be
+    applied with "Accept all" and "Reject all", one checkable row per hunk,
+    the hunks themselves in a fixed-pitch view, and the buttons. A subclass
+    adds what is being changed above the review (``_build_target_section``)
+    and calls ``_show_change`` with the text before and after.
+
+    Nothing is applied here: the caller reads ``hunks()`` and
+    ``accepted_hunk_indexes()`` once the dialog is accepted.
+    """
+
+    def __init__(self, *, title, header_text, tokens=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Apply Code")
+        self.setWindowTitle(title)
         self.resize(920, 720)
         # The dialog themes itself, like the assistant's other dialogs, and
         # keeps the tokens: the review colours are solved against them.
         self._tokens = tokens
         apply_dialog_theme(self, tokens)
-
-        self._filename = filename or "Untitled"
-        self._document_text = document_text or ""
-        self._code = code or ""
-        self._cursor_position = int(cursor_position or 0)
-        self._selection_start = int(selection_start or 0)
-        self._selection_end = int(selection_end or 0)
-        self._has_selection = self._selection_end > self._selection_start
-        # A whole rewritten def/class that already exists in the file is the
-        # most common shape of a chat answer; offer to replace it in place.
-        self._definition = find_definition_span(self._document_text, self._code)
-        # The mode the dialog opens on is read from the editor: a selection
-        # is the clearest statement of where the code should go, then a
-        # definition of the same name, then the cursor.
-        if self._has_selection:
-            self._default_mode = APPLY_MODE_REPLACE
-        elif self._definition:
-            self._default_mode = APPLY_MODE_REPLACE_DEFINITION
-        else:
-            self._default_mode = APPLY_MODE_INSERT
-        # A caller may ask for a mode, and gets it when that mode is on
-        # offer. It used to be applied unconditionally with "insert" as the
-        # parameter's default, which overrode the choice above every time:
-        # a rewritten function always opened on "Insert at cursor".
-        available = {APPLY_MODE_INSERT}
-        if self._has_selection:
-            available.add(APPLY_MODE_REPLACE)
-        if self._definition:
-            available.add(APPLY_MODE_REPLACE_DEFINITION)
-        if default_mode in available:
-            self._default_mode = default_mode
+        self._before_text = ""
+        self._apply_label = "Apply"
+        self._hunks = []
+        self._header_lines = []
+        self._highlighter = None
 
         layout = QVBoxLayout(self)
-
-        header = QLabel(
-            "Review the proposed editor change before mutating the file. "
-            "The preview uses the current editor text, cursor, and selection."
-        )
+        header = QLabel(header_text)
         header.setWordWrap(True)
         layout.addWidget(header)
 
-        metadata_group = QGroupBox("Target", self)
-        metadata_form = QFormLayout(metadata_group)
-        self.file_label = QLabel(self._filename)
-        self.selection_label = QLabel(
-            "Selection detected" if self._has_selection else "No active selection"
-        )
-        self.mode_combo = QComboBox(self)
-        self.mode_combo.addItem("Insert at cursor", APPLY_MODE_INSERT)
-        if self._has_selection:
-            self.mode_combo.addItem("Replace selection", APPLY_MODE_REPLACE)
-        if self._definition:
-            self.mode_combo.addItem(
-                f"Replace {self._definition['kind']} {self._definition['name']} "
-                f"(lines {self._definition['start_line']}-{self._definition['end_line']})",
-                APPLY_MODE_REPLACE_DEFINITION,
-            )
-        self.mode_combo.currentIndexChanged.connect(self._refresh_preview)
-        metadata_form.addRow("File", self.file_label)
-        metadata_form.addRow("Selection", self.selection_label)
-        metadata_form.addRow("Mode", self.mode_combo)
-        layout.addWidget(metadata_group)
+        # What is changed, and how: the subclass's own section.
+        self._build_target_section(layout)
 
         self.summary_label = QLabel("")
         self.summary_label.setWordWrap(True)
@@ -212,9 +162,6 @@ class CodeApplyDialog(QDialog):
         family = resolve_font(MONO_FONT_CANDIDATES, fallback="monospace")
         self.diff_view.setStyleSheet(f"QPlainTextEdit {{ font-family: '{family}'; }}")
         layout.addWidget(self.diff_view, stretch=1)
-        self._highlighter = None
-        self._hunks = []
-        self._header_lines = []
         self._install_review_shortcuts()
 
         self.button_box = QDialogButtonBox(
@@ -226,12 +173,10 @@ class CodeApplyDialog(QDialog):
         self.apply_button = self.button_box.button(QDialogButtonBox.Ok)
         layout.addWidget(self.button_box)
 
-        self.mode_combo.setCurrentIndex(
-            self.mode_combo.findData(self._default_mode)
-        )
-        self._refresh_preview()
-
     # --- building blocks ---------------------------------------------------
+    def _build_target_section(self, layout):
+        """Add the widgets that say what is being changed. Subclasses fill it."""
+
     def _build_review_header(self):
         """The row above the changes: how many will be applied, and all/none."""
         row = QHBoxLayout()
@@ -281,45 +226,27 @@ class CodeApplyDialog(QDialog):
     def all_accepted(self):
         """True when nothing was rejected, which is also true of no hunks.
 
-        The caller then applies the plan as it always did, so cursor
-        placement and the MCP tools' behaviour are untouched by the review.
+        A caller can then apply the change the way it would without a
+        review; the apply dialog relies on that, so cursor placement and
+        the MCP tools' behaviour are untouched by the review.
         """
         return len(self.accepted_hunk_indexes()) == len(self._hunks)
 
     def result_text(self):
-        """The document as it will read once the accepted hunks are applied."""
-        return apply_hunks(
-            self._document_text, self._hunks, self.accepted_hunk_indexes()
-        )
+        """The text as it will read once the accepted hunks are applied."""
+        return apply_hunks(self._before_text, self._hunks, self.accepted_hunk_indexes())
 
-    def selected_plan(self):
-        """Return the currently displayed apply plan."""
-        return build_code_apply_plan(
-            document_text=self._document_text,
-            code=self._code,
-            cursor_position=self._cursor_position,
-            selection_start=self._selection_start,
-            selection_end=self._selection_end,
-            requested_mode=self.mode_combo.currentData(),
-        )
+    # --- showing a change ----------------------------------------------------
+    def _show_change(self, before_text, after_text, apply_label):
+        """Take a change apart into hunks and show each one accepted.
 
-    def select_mode(self, mode):
-        """Select one apply mode programmatically."""
-        index = self.mode_combo.findData(mode)
-        if index < 0:
-            return False
-        self.mode_combo.setCurrentIndex(index)
-        self._refresh_preview()
-        return True
-
-    def _refresh_preview(self):
-        """Rebuild the plan and its hunks when the apply mode changes.
-
-        A new mode is a new change, so earlier decisions do not carry over:
-        every hunk of it starts accepted, as the dialog opens.
+        ``apply_label`` is the button's text while every hunk is accepted.
+        A new change replaces the previous one, so earlier decisions do not
+        carry over.
         """
-        plan = self.selected_plan()
-        self._hunks = split_into_hunks(plan["document_text"], plan["updated_text"])
+        self._before_text = before_text or ""
+        self._apply_label = apply_label
+        self._hunks = split_into_hunks(self._before_text, after_text)
         # Filling the list must not be read as the person deciding.
         self.hunk_list.blockSignals(True)
         self.hunk_list.clear()
@@ -331,11 +258,6 @@ class CodeApplyDialog(QDialog):
         self.hunk_list.blockSignals(False)
         if self._hunks:
             self.hunk_list.setCurrentRow(0)
-        # One sentence saying where the code goes. The mode is in the combo
-        # above and the code is in the review below, so repeating them here
-        # only took room from the review.
-        self.summary_label.setText(plan["note"])
-        self._mode_label = plan["mode_label"]
         self._render_review()
 
     def _hunk_row_text(self, number, hunk):
@@ -355,7 +277,7 @@ class CodeApplyDialog(QDialog):
         accepted = self.accepted_hunk_indexes()
         if self._hunks:
             text, self._header_lines = format_hunk_review(
-                self._document_text, self._hunks, accepted
+                self._before_text, self._hunks, accepted
             )
         else:
             text, self._header_lines = "(no changes)", []
@@ -375,7 +297,7 @@ class CodeApplyDialog(QDialog):
         # With everything accepted the button keeps the wording people know;
         # a partial apply says so, and an empty one cannot be confirmed.
         if len(accepted) == total:
-            self.apply_button.setText(self._mode_label)
+            self.apply_button.setText(self._apply_label)
         else:
             self.apply_button.setText(f"Apply {len(accepted)} of {total} changes")
         self.apply_button.setEnabled(total == 0 or bool(accepted))
@@ -426,3 +348,125 @@ class CodeApplyDialog(QDialog):
         cursor.setPosition(block.position())
         self.diff_view.setTextCursor(cursor)
         self.diff_view.centerCursor()
+
+
+class CodeApplyDialog(HunkReviewDialog):
+    """Preview one editor mutation before applying chat-generated code."""
+
+    def __init__(
+        self,
+        *,
+        filename,
+        document_text,
+        code,
+        cursor_position,
+        selection_start,
+        selection_end,
+        default_mode=None,
+        tokens=None,
+        parent=None,
+    ):
+        self._filename = filename or "Untitled"
+        self._document_text = document_text or ""
+        self._code = code or ""
+        self._cursor_position = int(cursor_position or 0)
+        self._selection_start = int(selection_start or 0)
+        self._selection_end = int(selection_end or 0)
+        self._has_selection = self._selection_end > self._selection_start
+        # A whole rewritten def/class that already exists in the file is the
+        # most common shape of a chat answer; offer to replace it in place.
+        self._definition = find_definition_span(self._document_text, self._code)
+        # The mode the dialog opens on is read from the editor: a selection
+        # is the clearest statement of where the code should go, then a
+        # definition of the same name, then the cursor.
+        if self._has_selection:
+            self._default_mode = APPLY_MODE_REPLACE
+        elif self._definition:
+            self._default_mode = APPLY_MODE_REPLACE_DEFINITION
+        else:
+            self._default_mode = APPLY_MODE_INSERT
+        # A caller may ask for a mode, and gets it when that mode is on
+        # offer. It used to be applied unconditionally with "insert" as the
+        # parameter's default, which overrode the choice above every time:
+        # a rewritten function always opened on "Insert at cursor".
+        available = {APPLY_MODE_INSERT}
+        if self._has_selection:
+            available.add(APPLY_MODE_REPLACE)
+        if self._definition:
+            available.add(APPLY_MODE_REPLACE_DEFINITION)
+        if default_mode in available:
+            self._default_mode = default_mode
+
+        # The base builds the review around the target section below.
+        super().__init__(
+            title="Apply Code",
+            header_text=(
+                "Review the proposed editor change before mutating the file. "
+                "The preview uses the current editor text, cursor, and selection."
+            ),
+            tokens=tokens,
+            parent=parent,
+        )
+
+        self.mode_combo.setCurrentIndex(
+            self.mode_combo.findData(self._default_mode)
+        )
+        self._refresh_preview()
+        # Connected only now, so building the combo does not redraw early.
+        self.mode_combo.currentIndexChanged.connect(self._refresh_preview)
+
+    def _build_target_section(self, layout):
+        """The file, whether text is selected, and where the code goes."""
+        metadata_group = QGroupBox("Target", self)
+        metadata_form = QFormLayout(metadata_group)
+        self.file_label = QLabel(self._filename)
+        self.selection_label = QLabel(
+            "Selection detected" if self._has_selection else "No active selection"
+        )
+        self.mode_combo = QComboBox(self)
+        self.mode_combo.addItem("Insert at cursor", APPLY_MODE_INSERT)
+        if self._has_selection:
+            self.mode_combo.addItem("Replace selection", APPLY_MODE_REPLACE)
+        if self._definition:
+            self.mode_combo.addItem(
+                f"Replace {self._definition['kind']} {self._definition['name']} "
+                f"(lines {self._definition['start_line']}-{self._definition['end_line']})",
+                APPLY_MODE_REPLACE_DEFINITION,
+            )
+        metadata_form.addRow("File", self.file_label)
+        metadata_form.addRow("Selection", self.selection_label)
+        metadata_form.addRow("Mode", self.mode_combo)
+        layout.addWidget(metadata_group)
+
+    def selected_plan(self):
+        """Return the currently displayed apply plan."""
+        return build_code_apply_plan(
+            document_text=self._document_text,
+            code=self._code,
+            cursor_position=self._cursor_position,
+            selection_start=self._selection_start,
+            selection_end=self._selection_end,
+            requested_mode=self.mode_combo.currentData(),
+        )
+
+    def select_mode(self, mode):
+        """Select one apply mode programmatically."""
+        index = self.mode_combo.findData(mode)
+        if index < 0:
+            return False
+        self.mode_combo.setCurrentIndex(index)
+        self._refresh_preview()
+        return True
+
+    def _refresh_preview(self):
+        """Rebuild the plan and its hunks when the apply mode changes.
+
+        A new mode is a new change, so earlier decisions do not carry over:
+        every hunk of it starts accepted, as the dialog opens.
+        """
+        plan = self.selected_plan()
+        # One sentence saying where the code goes. The mode is in the combo
+        # above and the code is in the review below, so repeating them here
+        # only took room from the review.
+        self.summary_label.setText(plan["note"])
+        self._show_change(plan["document_text"], plan["updated_text"], plan["mode_label"])

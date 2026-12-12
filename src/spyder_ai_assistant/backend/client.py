@@ -193,12 +193,17 @@ class OllamaClient:
         Returns:
             List of dicts with keys: name, family, parameter_size,
             quantization, size_gb. Sorted alphabetically by name.
-            Empty list if the server is unreachable.
+            Empty list if the server is unreachable. Models that cannot
+            generate text (embedding models) are left out: every caller
+            offers these for chat or completion.
         """
         try:
             response = self._client.list()
             models = []
             for m in response.models:
+                if not self._generates_text(m.model):
+                    logger.info("Leaving out %s: it cannot generate text", m.model)
+                    continue
                 models.append({
                     "name": m.model,
                     "family": m.details.family,
@@ -212,6 +217,24 @@ class OllamaClient:
         except Exception as e:
             logger.warning("Failed to list models: %s", e)
             return []
+
+    def _generates_text(self, name):
+        """Whether Ollama reports that ``name`` can generate text.
+
+        Asked per model through ``show``, whose ``capabilities`` lists
+        "completion" for a text model and only "embedding" for an embedding
+        model. When the answer is unknown (an Ollama too old to report
+        capabilities, or a failed call) the model is kept, as it was before
+        this check existed.
+        """
+        try:
+            capabilities = self._client.show(name).capabilities
+        except Exception as error:
+            logger.debug("Could not read the capabilities of %s: %s", name, error)
+            return True
+        if not capabilities:
+            return True
+        return "completion" in capabilities
 
     def chat_stream(self, model, messages, options=None):
         """Send a chat request and yield streaming response chunks.
