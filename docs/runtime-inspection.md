@@ -1,125 +1,55 @@
-# Runtime Inspection
+# Runtime inspection
 
-The chat workflow keeps live kernel state out of ordinary prompts by default.
+The chat can look at your IPython console: the latest traceback, the recent output and the variables in memory. It does this only when your question needs it. This page explains what it can read, how it chooses a console, and what to do when it does not work. The [README](../README.md#debugging-with-your-console) has the short version.
 
-Instead of attaching console dumps and variable lists to every request, the chat system prompt advertises a small read-only runtime inspection protocol. When a question depends on the current Spyder session, the model can request runtime data from the active IPython console and continue the same turn with that observation.
+## How it works
 
-## What the chat can inspect
+Your console is not attached to ordinary messages. A question about your code costs no extra context, and the model never sees stale variable values by accident.
 
-- current runtime status and freshness
-- available console targets and the current runtime target
-- latest extracted traceback or error block
-- recent visible console output
-- current variable list
-- targeted inspection of one or more named variables
-- richer runtime summaries for arrays, images, DataFrames, Series, and bounded nested containers
+Instead, the model is told that it can ask for console data. When your question is about the current error, the console output or a variable, it first replies with a request for that data. The plugin reads the console, gives the result back to the model, and the model goes on with its answer in the same turn. You see only your message and the final answer. The requests and their results are not shown, saved or exported.
 
-## What it still cannot do
+A turn may use up to 4 tool calls in total, console and project tools together. After that, the model is told to answer with what it has.
 
-- execute code in the kernel
-- mutate variables
-- attach the full namespace automatically to every prompt
-- run arbitrary terminal or shell commands through the bridge
+## What the model can read
 
-## Design intent
+| Tool | What it returns | Limits |
+|---|---|---|
+| `runtime.status` | Whether the console is ready, busy or starting, its working directory and when it was last refreshed | |
+| `runtime.list_shells` | The open consoles, which one is active and which one is pinned | 12 consoles |
+| `runtime.get_latest_error` | The latest traceback or error, with its exception type and frames | 2,500 characters |
+| `runtime.get_console_tail` | The recent console output | 60 lines, 3,000 characters |
+| `runtime.list_variables` | The variables in the namespace, with a summary of each | 12 by default, 20 at most |
+| `runtime.inspect_variable` | A closer summary of one named variable | |
+| `runtime.inspect_variables` | The same for several named variables | 5 names |
 
-The point of this design is to make debugging and exploratory data work much more useful without burning prompt budget on every normal coding question.
+A variable summary comes from the same data as Spyder's Variable Explorer: the type, the size or shape, and a short preview of at most 160 characters. Small numeric arrays are also read in full to report their data type, a preview and their value range, within 64 KB and 3 seconds per request. DataFrames, images, containers and larger arrays keep the Variable Explorer summary.
 
-Ordinary chat should stay:
+## What it cannot do
 
-- lean
-- file-focused
-- predictable in token usage
+- The chat model cannot run code, change variables or run shell commands in your console. Every tool above only reads.
+- It does not see your console unless it asks.
 
-Runtime state should only enter the conversation when the user asks about:
+Coding agents connected to Spyder's MCP server are different: the MCP tool `execute_console_code` runs code in a console. It refuses when the console is busy, waiting in the debugger or still starting, and accepts at most 12,000 characters. See [Using Spyder from Claude Code, Codex or OpenCode](../README.md#using-spyder-from-claude-code-codex-or-opencode).
 
-- the current error
-- the latest console output
-- current variable values
-- why the live session is behaving a certain way
+## Choosing the console
 
-## Runtime request protocol
+With one console open, the chat reads that one. When you open more, a selector appears in the context row of the chat pane:
 
-The system prompt tells the model to emit one request block as the entire assistant message when it needs runtime data:
+- **Follow Active Console** reads whichever console tab is active in Spyder.
+- Picking a console pins the chat to it, whatever tab is active.
 
-```xml
-<spyder-runtime-request>
-{"tool":"runtime.inspect_variable","args":{"name":"df"}}
-</spyder-runtime-request>
-```
+The **Debug** menu and the model's own requests both follow this choice. The model can also ask for a specific console after listing them with `runtime.list_shells`. The tooltip of the console state shows both the console being read and the active console when they differ.
 
-Supported read-only tools:
+## When the console is busy
 
-- `runtime.list_shells`
-- `runtime.status`
-- `runtime.get_latest_error`
-- `runtime.get_console_tail`
-- `runtime.list_variables`
-- `runtime.inspect_variable`
-- `runtime.inspect_variables`
+Reading variables means asking the kernel, and each call gives up after 2 seconds. If the kernel is busy running your code or still starting, the plugin does not ask it; it uses the state it saw last and tells the model so. If a live call fails, it falls back to that saved state in the same way.
 
-The frontend intercepts that request, queries the active shellwidget, formats the result as a hidden observation, and lets the same chat turn continue. The visible conversation only shows the user's message and the final assistant answer.
+## Getting good answers
 
-When more than one IPython console is open, requests can explicitly target a shell id returned by `runtime.list_shells`, or they can use the console pinned in the chat toolbar. This keeps multi-console debugging deterministic instead of silently following whichever console happened to be active.
+- Ask about the live state directly: "why is `df` empty?", "explain the last error", "what is the shape of `X`?". The **Debug** menu sends such requests for you.
+- The model has to follow the request format to read the console. Models that follow instructions well do this reliably; in testing, Qwen models did. If a model answers from guesswork, or returns `Empty response`, try another model.
+- If the answer ignores your variables, check the console state in the context row. `Kernel: none` means no console is open; `Kernel: error` means the plugin could not read it.
 
-## Phase 4 chat workflow on top of the bridge
+## Checking what happened
 
-The chat pane now adds a few explicit runtime-aware affordances on top of the same bridge:
-
-- a toolbar label that shows the active kernel state (`unavailable`, `starting`, `busy`, `ready`, or `error`)
-- a runtime target selector that can follow the active console or pin inspection to another open console
-- a runtime tooltip with cwd, refresh time, variable count, and latest-error availability
-- quick actions for `Explain Error`, `Fix Traceback`, `Use Variables`, and `Use Console`
-- `Regenerate`, which reruns the last user turn on the active tab without duplicating the old assistant answer
-
-These actions still do not inject runtime dumps into the prompt. They only steer the model toward the existing inspection protocol when the question depends on live state.
-
-## Logging expectations
-
-Healthy logs and validation artifacts for the runtime bridge should contain lines like:
-
-- `Runtime context service bound to IPython Console plugin`
-- `Runtime context tracking shell ...`
-- `Runtime context seeded namespace view settings for ...`
-- `Executing runtime request: tool=runtime.inspect_variable requested_shell=... selected_shell=... active_shell=...`
-- `Intercepted runtime request from model: runtime.inspect_variable`
-- `Runtime request runtime.inspect_variable refreshed live namespace state for ...`
-- `Runtime request completed: tool=runtime.inspect_variable ok=True source=live shell=... active=... target=... error=`
-
-The tracked Phase 10 live harness also prints its key checkpoints into the run log:
-
-- DataFrame columns and preview path
-- array shape, dtype, and numeric range
-- traceback exception type and frame count
-- shell-target listing with active vs pinned target flags
-- the final chat answer returned against the pinned console
-
-If a model ignores the protocol, the logs will usually show a normal assistant response with no runtime request interception. That is a model-compatibility issue, not a shell integration failure.
-
-If a model returns an empty answer instead of following the protocol, the chat pane now reports `Empty response` and logs a warning instead of silently saving a blank assistant message.
-
-## Manual validation checklist
-
-1. Start Spyder in the environment where the plugin is installed.
-2. Open the AI Chat pane and confirm the runtime label progresses from `Kernel: unavailable` to `Kernel: ready`.
-3. In IPython, trigger a traceback such as `1/0`, then click `Explain Error`. Confirm the logs show `runtime.get_latest_error`.
-4. Click `Fix Traceback`. Confirm the answer is based on the live traceback rather than only file context.
-5. Create a variable such as `values = [1, 2, 3]`, then click `Use Variables` with a short prompt like "focus on values". Confirm the logs show `runtime.list_variables` or `runtime.inspect_variable`.
-6. Print a marker such as `print("PHASE4_CONSOLE_MARKER")`, then click `Use Console`. Confirm the answer references the printed marker and the logs show `runtime.get_console_tail`.
-7. Send a normal prompt, then click `Regenerate`. Confirm the last assistant answer is replaced rather than duplicated.
-8. Export the active conversation and confirm the Markdown includes model, editor context, runtime status, and runtime metadata.
-9. Open a second console, create a different variable, pin the chat runtime target to that console, then switch the active console back. Confirm the runtime tooltip shows both the active console and the pinned inspection target.
-10. Inspect an array such as `np.arange(6).reshape(2, 3)` and confirm the answer or validation artifact includes the shape, dtype, and range `0..5`.
-11. Raise `1/0` in the pinned console and confirm the traceback summary includes both `ZeroDivisionError` and at least one parsed frame.
-12. With a busy kernel, repeat a variable question and confirm the logs or JSON artifact show a cached fallback instead of a crash.
-
-## Model compatibility note
-
-Runtime inspection depends on the selected chat model following the structured request protocol.
-
-In local validation for this phase:
-
-- Qwen-based chat models followed the protocol correctly
-- `gpt-oss:20b` returned an empty answer for a live runtime question in Spyder, which is now surfaced in the UI as `Empty response` with a warning in the logs instead of a blank assistant turn
-
-This does not break the plugin, but it does reduce the usefulness of live debugging. If runtime inspection does not trigger when it should, test with a stronger instruction-following model first.
+The plugin writes `spyder-ai-assistant.log` in Spyder's configuration folder (on Linux, `~/.config/spyder-py3/`). Each console request appears there with the tool name, the console read, and whether the result came live from the kernel or from the last saved state. If the log shows no request at all for a question about live state, the model did not ask for one: that is a model problem, not a console problem.

@@ -1,155 +1,121 @@
 # Contributing
 
-This project is in early alpha. If you try it out, I'd genuinely appreciate hearing about your experience — what works, what breaks, what's missing.
+The plugin is in alpha. Reports of what works, what breaks and what is missing all help.
 
-Open an issue at [github.com/costantinoai/spyder-ai-assistant/issues](https://github.com/costantinoai/spyder-ai-assistant/issues) for bug reports, feature requests, or general feedback. Pull requests are welcome too.
+Open an issue at [github.com/costantinoai/spyder-ai-assistant/issues](https://github.com/costantinoai/spyder-ai-assistant/issues) for bugs, feature requests or feedback. Pull requests are welcome.
+
+## Contents
+
+- [Development setup](#development-setup)
+- [Architecture](#architecture)
+- [Source layout](#source-layout)
+- [Tests and validation](#tests-and-validation)
+- [Releases](#releases)
+- [Further documentation](#further-documentation)
 
 ## Development setup
+
+Install the plugin in editable mode into the same Python environment as Spyder (for example a conda environment):
 
 ```bash
 git clone https://github.com/costantinoai/spyder-ai-assistant.git
 cd spyder-ai-assistant
 pip install -e ".[dev]"
-pytest          # run focused tests
-spyder          # launch with the plugin
+spyder
 ```
 
-Install into the same Python environment where Spyder lives (e.g., your conda env).
+Then open **View > Panes > AI Chat**.
 
-Requires `spyder >= 6.0.0`, `ollama >= 0.4.0`, `mcp >= 1.26.0,<2`, and Python 3.11+. Pygments (for syntax highlighting) ships with Spyder.
+| Requirement | Version |
+|---|---|
+| Python | 3.11 or later |
+| Spyder | 6.0.0 or later (developed on 6.1.3, PyQt5) |
+| `ollama` | 0.4.0 or later |
+| `mcp` | 1.26.0 or later, below 2 |
+| `starlette`, `uvicorn`, `PyYAML` | see `pyproject.toml` |
+
+The `dev` extra adds `pytest`, `pytest-qt`, `build`, `twine` and `PyYAML`. You also need [Ollama](https://ollama.com/download) with at least one model pulled to try the chat and completions.
+
+Import Qt classes from `qtpy`, as Spyder does, not from `PyQt5` directly.
 
 ## Architecture
 
-The plugin registers two independent components via separate entry points:
+The package registers two independent Spyder components through separate entry points in `pyproject.toml`:
 
-```
-spyder.plugins     →  AIChatPlugin (SpyderDockablePlugin)
-                      Chat panel, editor integration, context menu actions
+| Entry point | Class | What it does |
+|---|---|---|
+| `spyder.plugins` | `AIChatPlugin` (`plugin.py`, a `SpyderDockablePlugin`) | The chat pane, menus, editor context actions, the inline prompt (`Ctrl+K`) and the embedded MCP server |
+| `spyder.completions` | `AIChatCompletionProvider` (`completion_provider.py`, a `SpyderCompletionProvider`) | Inline ghost-text completions and the status bar widget |
 
-spyder.completions →  AIChatCompletionProvider (SpyderCompletionProvider)
-                      Inline code completions, status bar widget
-```
+Both use one provider registry: Ollama, OpenAI-compatible endpoints and local model servers. Chat requests run on a `ChatWorker` in its own Qt thread, so streaming never blocks Spyder. Completions use a separate request path tuned for latency, with debouncing, caching and candidate cycling.
 
-The chat and completion paths share some context and prompt utilities, but the transports are intentionally separate:
+The model reads the editor, the project and the IPython consoles through a set of tools. The same tools serve the chat (`utils/runtime_bridge.py`, `utils/project_tools.py`) and external agents through the MCP server (`mcp/`). Their names and result fields are defined once in `utils/tool_protocol.py`.
 
-- Chat uses a provider registry with Ollama plus optional OpenAI-compatible backends
-- Completions use the same provider registry (Ollama or an OpenAI-compatible endpoint) but keep a separate, latency-optimised request path with debouncing, caching and candidate cycling
+Settings have one default each in `utils/assistant_settings.py`. Colours, fonts and spacing of the interface come from `utils/ui_tokens.py`.
 
-### Source layout
+## Source layout
 
-```
-src/spyder_ai_assistant/
-├── plugin.py                 # Main plugin: pane, menus, actions
-├── completion_provider.py    # Completion provider: FIM completions
-├── backend/
-│   ├── client.py             # OllamaClient: Ollama API wrapper
-│   ├── chat_providers.py     # Provider registry + OpenAI-compatible chat backend
-│   └── worker.py             # ChatWorker: QThread bridge for provider-aware chat
-├── mcp/
-│   ├── bridge.py             # Main-thread bridge for MCP reads/writes into Spyder
-│   ├── launch.py             # External CLI launch helpers for Claude/Codex/OpenCode
-│   ├── settings.py           # Shared server config + client setup helpers
-│   └── server.py             # Embedded HTTP FastMCP + Uvicorn transport
-├── utils/
-│   ├── chat_exchanges.py     # Exchange browsing and deletion helpers
-│   ├── chat_inference.py     # Per-tab chat option normalization/resolution
-│   ├── chat_persistence.py   # Project/global chat session storage
-│   ├── chat_workflows.py     # Quick-action dispatch helpers (Debug menu)
-│   ├── code_apply.py         # Code apply diff/preview helpers
-│   ├── completion_context.py # Neighbor-file snippet selection + candidate scoring
-│   ├── context.py            # Editor/project context + prompt assembly
-│   ├── prompt_library.py     # Built-in per-tab chat modes
-│   ├── provider_profiles.py  # Named provider profile storage
-│   ├── runtime_bridge.py     # Runtime inspection protocol
-│   └── runtime_context.py    # Live shell snapshot service + explicit console actions
-├── widgets/
-│   ├── chat_widget.py        # Chat pane: tabs, toolbar, input
-│   ├── chat_display.py       # Message rendering: Markdown, highlighting
-│   ├── chat_input.py         # Auto-resizing input text area
-│   ├── chat_settings_dialog.py    # Per-tab chat settings UI
-│   ├── code_apply_dialog.py       # Code apply preview dialog (diff + accept/cancel)
-│   ├── config_page.py             # Preferences page
-│   ├── exchange_delete_dialog.py  # Per-session exchange deletion UI
-│   ├── ghost_text.py              # Ghost text overlay for completions
-│   ├── provider_profiles_dialog.py # Provider profile manager dialog
-│   ├── session_history_dialog.py  # Saved-session browser UI
-│   └── status.py                  # Status bar widget
-```
+All paths are under `src/spyder_ai_assistant/`.
 
-## Validation workflow
+| Folder | Holds |
+|---|---|
+| top level | `plugin.py` (chat plugin), `completion_provider.py` (completion provider) |
+| `backend/` | Model access: the Ollama and OpenAI-compatible clients, the provider registry, local server discovery, Claude Code and Codex as providers, the chat worker thread |
+| `mcp/` | The embedded MCP server: HTTP transport, the main-thread bridge into Spyder, settings, and launch helpers for Claude Code, Codex and OpenCode |
+| `utils/` | Qt-free logic: settings, context and prompt assembly, chat sessions and persistence, project files and git, runtime inspection, code apply, mentions, skills, Markdown rendering, logging, design tokens |
+| `widgets/` | Qt widgets and controllers: the chat pane, transcript, input, dialogs (settings, provider profiles, history, review of edits, skills), ghost text, the inline prompt, the status bar |
 
-Automated unit-level checks should be run before any live Spyder validation:
+<details>
+<summary>Main modules</summary>
 
-```bash
-PYTHONPATH=src pytest
-python -m tools.release.build_dist
-```
+| Module | Role |
+|---|---|
+| `backend/client.py` | Blocking clients for Ollama and OpenAI-compatible servers, used by completions |
+| `backend/chat_providers.py` | Provider registry and the HTTP chat providers |
+| `backend/provider_base.py` | The provider interface shared by HTTP and command-line providers |
+| `backend/cli_providers.py` | Claude Code and Codex as answer-only chat providers |
+| `backend/discovery.py` | Finds llama.cpp, LM Studio, vLLM, Jan and similar servers on this machine |
+| `backend/worker.py` | `ChatWorker`, the Qt worker thread for chat requests |
+| `mcp/server.py` | Embedded HTTP MCP server (FastMCP and Uvicorn) |
+| `mcp/bridge.py` | Runs MCP requests on Spyder's main thread |
+| `utils/assistant_settings.py` | Every setting's default and range |
+| `utils/context.py`, `utils/context_service.py` | Editor and project context, with caching |
+| `utils/runtime_context.py`, `utils/runtime_bridge.py` | Console snapshots and on-demand runtime inspection |
+| `utils/project_tools.py`, `utils/project_files.py` | Bounded, read-only project file and git access |
+| `utils/project_edits.py` | Rules for edits the model proposes to project files |
+| `utils/code_apply.py` | Diffs and previews for applying chat code |
+| `utils/chat_persistence.py` | Project and global chat session storage |
+| `utils/skill_library.py` | Reads Agent Skills from disk |
+| `widgets/chat_widget.py` | The chat pane |
+| `widgets/session_controller.py`, `widgets/turn_controller.py`, `widgets/skill_controller.py` | Sessions, the life of one turn, and the active skill, split out of the pane |
+| `widgets/message_bubble.py` | The transcript |
+| `widgets/ghost_text.py` | Ghost text in the editor |
+| `widgets/code_apply_dialog.py`, `widgets/project_edit_dialog.py` | Review of a change before it reaches the editor |
+| `widgets/assistant_settings_dialog.py` | Assistant Settings (Chat, Completions, Appearance, Advanced) |
 
-Live validation must be run in the real `spyder-ai` environment with Spyder
-actually launched and logs reviewed. The validation harnesses live in
-`tools/spyder_validation/`; that directory is intentionally gitignored (local,
-machine-specific tooling), so the harnesses and their results are private to
-the developer machine and are described, not shipped, in this repository.
-Each harness runs Spyder against an isolated configuration directory under
-the system temp dir and refuses to write to the real `~/.config/spyder-py3`.
+</details>
 
-For MCP validation, prefer this order:
+## Tests and validation
 
-1. Confirm the embedded server is running from **AI Chat → Settings → Assistant Settings... → MCP**.
-2. Use the MCP tab's copy or launch buttons for Claude Code, Codex, and OpenCode.
-3. Verify read tools first: current file, open files, project tree, variables, traceback, and console output.
-4. Verify guarded write tools next:
-   preview a file edit, apply it with the returned document hash, and optionally save it through Spyder
-   execute explicit code in the active or selected `shell_id` console
+The unit tests (`tests/`) and the live Spyder harnesses (`tools/spyder_validation/`) are kept in the maintainer's local checkout and are not part of the public repository. For a pull request, describe how you checked the change in a running Spyder.
 
-Typical validation commands:
+The maintainer runs both before every release. Unit tests run headless:
 
 ```bash
-source ~/miniforge3/etc/profile.d/conda.sh
-conda activate spyder-ai
-PYTHONPATH=src python -m pytest tests
-# Live harnesses drive a real Spyder with synthetic input: give them their own
-# virtual display so they never steal focus from your desktop session.
-Xvfb :99 -screen 0 2560x1440x24 -nolisten tcp &
-DISPLAY=:99 PYTHONPATH=src python -m tools.spyder_validation.run_completion_validation
-DISPLAY=:99 PYTHONPATH=src python -m tools.spyder_validation.run_chat_workflow_validation
-DISPLAY=:99 PYTHONPATH=src python -m tools.spyder_validation.run_chat_persistence_setup
-DISPLAY=:99 PYTHONPATH=src python -m tools.spyder_validation.run_chat_persistence_verify
-DISPLAY=:99 PYTHONPATH=src python -m tools.spyder_validation.run_chat_use_console_smoke
+QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests -q -p no:cacheprovider
 ```
 
-See [docs/validation-workflow.md](docs/validation-workflow.md) for the
-validation harness layout, artifact locations, and how to interpret the runs.
+Each harness starts a real Spyder on a private virtual display with an isolated configuration.
 
-## Releasing a new version
+## Releases
 
-Pushing a version tag triggers the full release pipeline automatically — build, PyPI publish, and GitHub Release creation. No manual steps needed beyond the tag.
-
-```bash
-git tag -a vX.Y.Z -m "vX.Y.Z: Short description of the release"
-git push origin vX.Y.Z
-```
-
-The version number is derived from the git tag by [setuptools-scm](https://github.com/pypa/setuptools-scm) — there is no hardcoded version string to update. Between tags, development installs report a version like `0.3.1.dev3` (3 commits after v0.3.0).
-
-The pipeline runs in three stages:
-
-1. **Build** — builds the sdist and wheel on Ubuntu with Python 3.11
-2. **Publish** — uploads to PyPI via [trusted publishing](https://docs.pypi.org/trusted-publishers/) (OIDC, no API tokens)
-3. **Release** — creates a GitHub Release with auto-generated notes
-
-The release workflow uses the Node 24-ready major versions of the official GitHub actions. If you mirror it to self-hosted runners, keep them on Actions Runner `2.329.0+`.
-
-Local release checks use `python -m tools.release.build_dist`, which removes
-stale `build/`, `dist/`, and `.egg-info` artifacts before rebuilding. The
-GitHub build job runs plain `python -m build` instead, because `tools/` is
-gitignored and therefore not available on CI.
-
-See [docs/release-workflow.md](docs/release-workflow.md) for the exact workflow components and the post-release verification checklist.
+A pushed tag `vX.Y.Z` builds the package, publishes it to PyPI and creates a GitHub Release ([.github/workflows/publish.yml](.github/workflows/publish.yml)). The version comes from the git tag through [setuptools-scm](https://github.com/pypa/setuptools-scm); there is no version string to edit. Between tags, a development install reports a version such as `0.9.1.dev2`.
 
 ## Further documentation
 
-- [docs/runtime-inspection.md](docs/runtime-inspection.md) — runtime bridge design and validation checklist
-- [docs/chat-workflows.md](docs/chat-workflows.md) — chat UX documentation
-- [docs/validation-workflow.md](docs/validation-workflow.md) — live Spyder validation harnesses
-- [docs/release-workflow.md](docs/release-workflow.md) — tag-driven release pipeline and post-release checks
+| Document | Topic |
+|---|---|
+| [docs/chat-workflows.md](docs/chat-workflows.md) | Chat features in detail |
+| [docs/runtime-inspection.md](docs/runtime-inspection.md) | How the model reads consoles |
+| [docs/settings-configuration.md](docs/settings-configuration.md) | Every setting |
+| [CHANGELOG.md](CHANGELOG.md) | Changes per release |

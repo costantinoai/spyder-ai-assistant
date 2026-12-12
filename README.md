@@ -6,155 +6,204 @@
 [![Spyder 6+](https://img.shields.io/badge/spyder-%E2%89%A5%206.0-red)](https://www.spyder-ide.org/)
 [![Python 3.11+](https://img.shields.io/badge/python-%E2%89%A5%203.11-blue)](https://www.python.org/)
 
-An AI assistant for [Spyder](https://www.spyder-ide.org/) that runs on your own machine. Chat about your code, get inline completions as you type, and let the model read your live variables and tracebacks. Models run locally through [Ollama](https://ollama.com/); OpenAI-compatible endpoints are optional. Spyder also becomes an MCP server, so Claude Code, Codex and OpenCode can work with your open editor and consoles.
+An AI assistant for [Spyder](https://www.spyder-ide.org/) that runs on your own computer. It suggests code as you type, answers questions about your code in a chat pane, and can look at your console variables and errors. Models run locally through [Ollama](https://ollama.com/); other endpoints are optional.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/chat-panel.png" width="290" align="top" alt="Chat panel: a question about load_config and an answer with a code block and Copy/Apply actions">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/ghost-completions.png" width="520" align="top" alt="Inline ghost-text completion in the Spyder editor">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/chat-panel.png" width="290" align="top" alt="Chat pane: a question about load_config and an answer with a code block and Copy and Apply links">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/ghost-completions.png" width="520" align="top" alt="An inline suggestion shown as ghost text in the Spyder editor">
 </p>
 
-## Quick start
+## Contents
 
-You need Spyder 6+, Python 3.11+ and [Ollama](https://ollama.com/download). A GPU helps but is not required.
+- [Install](#install)
+- [Completions as you type](#completions-as-you-type)
+- [Chat](#chat)
+- [Changing your code](#changing-your-code)
+- [Debugging with your console](#debugging-with-your-console)
+- [Project files, mentions and sessions](#project-files-mentions-and-sessions)
+- [Skills](#skills)
+- [Models and providers](#models-and-providers)
+- [Using Spyder from Claude Code, Codex or OpenCode](#using-spyder-from-claude-code-codex-or-opencode)
+- [Settings](#settings)
+- [Troubleshooting](#troubleshooting)
+
+## Install
+
+You need Spyder 6 or later, Python 3.11 or later, and [Ollama](https://ollama.com/download). A GPU helps but is not required.
 
 ```bash
-curl -fsSL https://ollama.com/install.sh | sh   # Linux; others: ollama.com/download
-ollama pull qwen2.5:7b                          # chat model, 4.7 GB
-pip install spyder-ai-assistant                 # into Spyder's environment
+curl -fsSL https://ollama.com/install.sh | sh   # Linux; other systems: ollama.com/download
+ollama pull qwen2.5:7b                          # a chat model, 4.7 GB
+pip install spyder-ai-assistant                 # in the same environment as Spyder
 ```
 
-Restart Spyder, open **View > Panes > AI Chat** and pick your model from the dropdown. Suggestions appear as ghost text while you type in the editor.
+Restart Spyder and open **View > Panes > AI Chat**. Pick your model from the dropdown at the top of the pane. Suggestions then appear in the editor as you type.
 
-## Features
+Which model fits depends on your GPU memory:
 
-### Inline completions
+| GPU memory | Chat model | Download |
+|---|---|---|
+| 8 GB | `qwen2.5:7b` | 4.7 GB |
+| 12 GB | `qwen2.5:14b` | 9 GB |
+| 16 GB | `gpt-oss:20b` | 14 GB |
+| 16 GB and 64 GB RAM | `qwen3-coder-next` (80B MoE, 3B active; the plugin default) | 52 GB |
 
-`Tab` accepts a suggestion, `Alt+Right` takes the next word, `Esc` dismisses it, and `Ctrl+Shift+Space` asks for one on demand.
+Every model you pull appears in the dropdowns. Completions use the chat model unless you install and select a separate one; a small coder model is faster, for example `ollama pull qwen2.5-coder:3b` (1.9 GB). Without a GPU, Ollama runs on the CPU, more slowly.
 
-<details>
-<summary>All shortcuts and behaviour</summary>
+## Completions as you type
+
+Suggestions appear as ghost text after the cursor.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/ghost-completion.gif" width="640" alt="A new line under a docstring: the ghost suggestion appears, two words are accepted with Alt+Right and the rest with Tab">
+</p>
 
 | Key | Action |
 |---|---|
 | `Tab` | Accept the suggestion |
-| `Alt+Right` / `Alt+Shift+Right` | Accept the next word / line |
-| `Esc`, `Backspace` | Dismiss |
-| `Ctrl+Shift+Space` | Request a suggestion now |
+| `Alt+Right` | Accept the next word |
+| `Alt+Shift+Right` | Accept the next line |
+| `Esc` or `Backspace` | Dismiss it |
+| `Ctrl+Shift+Space` | Ask for a suggestion now |
 | `Ctrl+Space` | Spyder's own completion popup |
 
-- Typing the characters of a suggestion accepts them as you go. Asking again at the same spot cycles through alternatives.
-- Ghost text replaces Spyder's automatic popup by default. **Assistant Settings > Behavior** can instead show Spyder's popup first, or show it and replace it when the AI answers.
-- The completion model loads when Spyder starts and stays loaded for 30 minutes of inactivity. The status bar shows its state: `AI: <model>`, `loading`, `generating`, `offline` or `disabled`.
-- The trigger, accept-word and accept-line keys can be changed in **Assistant Settings > Shortcuts** (restart Spyder afterwards).
-- To stop suggestions arriving as you type, turn on **Only suggest when I ask** in **Assistant Settings > Completions**. `Ctrl+Shift+Space` then becomes the only way to request one.
+<details>
+<summary>More about completions</summary>
+
+- Typing the characters of a suggestion accepts them as you go. Asking again at the same place cycles through other suggestions.
+- To get suggestions only when you ask, turn on **Only suggest when I ask** in **Assistant Settings > Completions**. `Ctrl+Shift+Space` then becomes the only way to get one.
+- By default, ghost text replaces Spyder's automatic popup. In **Assistant Settings > Completions** you can show Spyder's popup first instead, or show it and replace it when the AI answers.
+- The keys for asking, accepting a word and accepting a line can be changed in **Assistant Settings > Completions**. Restart Spyder after changing them.
+- The completion model loads when Spyder starts and stays loaded until it has been idle for 30 minutes. The status bar shows its state: `AI: <model>`, `loading`, `generating`, `offline` or `disabled`.
 
 </details>
 
-### Chat about your code
+## Chat
 
-The chat sees your current file, cursor, selection and open tabs. Code blocks in answers have **Copy** and **Apply...**. Apply shows the change first, split into its separate edits: accept or reject each one, then it inserts at the cursor, replaces the selection, or replaces the function or class of the same name. Nothing touches the editor before you confirm, and one undo reverts it. Right-click a selection for **Ask AI**, **AI: Explain**, **AI: Fix** and **AI: Add Docstring**.
-
-Press **Ctrl+K** in the editor (or right-click, **AI: Edit with Prompt...**) and type what you want changed: it applies to the selection, else the function around the cursor, else the line. The answer opens in the same review as **Apply...**, and the chat stays as it was. Esc closes the box or cancels a running request.
-
-Type **@** in the chat box to mention a project file (open files are listed first); its text goes to the model with your message, and the message says what was attached. **Ctrl+Shift+M** in the editor mentions the selected lines, as `@file.py:12-30`.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/mention-list.png" width="420" alt="The chat box with an @ mention being typed and the list of project files above it">
-</p>
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/inline-prompt.png" width="560" alt="The inline prompt box open in the editor under load_config, with an instruction typed">
-</p>
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/apply-preview.png" width="560" alt="Apply dialog listing the changes of a proposed edit, each with a checkbox, above the removed and added lines">
-</p>
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/editor-context-menu.png" width="480" alt="Editor context menu with Ask AI, AI: Explain, AI: Fix and AI: Add Docstring">
-</p>
+Each tab in the chat pane is one conversation. The chat sees your current file, the cursor position, your selection and your open tabs. Answers stream in; **Stop** cancels an answer and **Regenerate** asks again.
 
 <details>
-<summary>More chat features</summary>
+<summary>More about the chat</summary>
 
-- One conversation per tab. Answers stream in; **Stop** cancels and **Regenerate** reruns the last turn.
-- Switch models mid-conversation from the dropdown.
-- Reasoning from models that emit `<think>` blocks shows in a dimmed section.
-- Per-tab chat mode (Coding, Debugging, Review, Data Analysis, Explanation, Documentation), temperature and max tokens: **Tab settings...** in the **Settings** menu.
-- Delete single exchanges or export a chat to Markdown from the **Sessions** menu.
-- `Enter` sends, `Shift+Enter` adds a line.
+- `Enter` sends, `Shift+Enter` starts a new line.
+- You can switch models in the middle of a conversation.
+- Models that write out their reasoning in `<think>` blocks show it in a dimmed section.
+- Each tab has its own chat mode (Coding, Debugging, Review, Data Analysis, Explanation, Documentation), temperature and max tokens: **Settings > Tab settings...**.
+- From the **Sessions** menu you can delete single exchanges or export a chat to Markdown.
 
 </details>
 
-### Debug with your live kernel
+## Changing your code
 
-Ask about an error or a variable and the model can read the latest traceback, recent console output and the variables in your IPython console, including arrays and DataFrames. It reads only when the question needs it and never runs code. The **Debug** menu has ready-made prompts: Explain Error, Fix Traceback, Use Variables, Use Console and Review Changes. With several consoles open, the selector under the model dropdown picks which one is inspected.
+Nothing reaches your editor until you have reviewed it.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/debug-menu.png" width="300" alt="Debug menu open under an answer explaining a ZeroDivisionError">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/chat-to-editor.gif" width="760" alt="A question about load_config is sent to a local model, the answer streams in, Apply opens the review of the change, and the editor shows the new function">
 </p>
 
-### Project files and git
+There are four ways to start a change:
 
-When asked, the model can list, read and search files in your project and look at `git status`, diffs and recent commits. Reading stays inside the project folder and skips `.git`, virtual environments and build output. Turn it off in **Assistant Settings > Advanced > Project access**.
+- **Apply** on a code block in an answer. You see the change first, split into its separate edits, and accept or reject each one. Depending on what is selected, the code is inserted at the cursor, replaces the selection, or replaces the function or class of the same name.
+- **Ctrl+K** in the editor (or right-click, **AI: Edit with Prompt...**) opens a small box where you type what to change. It works on the selection, otherwise on the function around the cursor, otherwise on the current line. The result opens in the same review, and the chat is left as it was. `Esc` closes the box or cancels the request.
+- **Right-click a selection** for **Ask AI**, **AI: Explain**, **AI: Fix** and **AI: Add Docstring**.
+- **Proposed edits.** When you ask for a change in the chat, the model can propose an edit to a file in your project. You review it the same way and accept all of it, some of it, or none.
 
-### Edits the model proposes
-
-Ask for a change and the model can propose an edit to a file in your project. You review it change by change, as with **Apply...**, and accept all of it, part of it, or none. Accepted changes go into the editor as one undo step and the file is left unsaved, so you can check it, or review it with git, before saving. A new file is created only when you accept it. Edits reach only the open Spyder project, or the git repository of the current file, and never `.git`, environments or editor settings. Each proposal and what you decided stay in the conversation. Turn it off in **Assistant Settings > Advanced > Project access**.
+Accepted changes go into the editor as one undo step, and the file is left unsaved, so you can check the change (or look at it with git) before saving. A new file is created only when you accept it. Edits reach only the open Spyder project, or the git repository of the current file, and never `.git`, environments or editor settings. Each proposal, and what you decided, stays in the conversation.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/proposed-edit.png" width="560" alt="Review of an edit the model proposes to weather_stats.py: two changes, an added import and a check for a missing file, each with a checkbox">
 </p>
 
-### Skills
-
-Type `/` in the chat box for your installed skills and the chat commands. Picking a skill attaches its instructions to that tab until you detach them.
-
-Skills are read from the folders Claude Code, Codex and OpenCode already use, so one folder works everywhere. A skill found on your machine is only offered, never enabled: **Review** adds the ones you want.
-
 <details>
-<summary>Where skills come from, and what a skill may do</summary>
+<summary>More screenshots: the Apply review, the Ctrl+K box and the editor menu</summary>
 
-Scanned in this order, and the first skill of a given name wins:
-
-| Scope | Folders |
-|---|---|
-| Project | `.claude/skills/`, `.codex/skills/`, `.opencode/skills/` in the open project |
-| You | `~/.config/spyder-py3/ai-assistant-skills/`, `~/.claude/skills/`, `~/.codex/skills/`, `~/.config/opencode/skills/`, installed Claude plugins, plus anything you add under **Assistant Settings > Advanced > Skills** |
-
-A skill is a folder with a `SKILL.md` holding YAML frontmatter (`name` and `description` are required) and markdown instructions, per the [Agent Skills specification](https://agentskills.io/specification). Anything else beside it -- `references/`, `scripts/`, `assets/` -- the model may read by relative path when the instructions point at it.
-
-`/skills` opens the Skills dialog: add, ignore, reveal a folder, or install one from a folder or a `.zip` (installs go to the plugin's own folder, never into another tool's). Ignoring leaves the files alone, since they belong to the other tool.
-
-If a skill ships a script, the model can ask to run it and you are shown the command and the script's full text first. Approval is remembered for that exact content, so an edited script asks again. Turn the whole thing off under **Assistant Settings > Advanced > Skills**.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/apply-preview.png" width="560" alt="Apply dialog listing the changes of a proposed edit, each with a checkbox, above the removed and added lines">
+</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/inline-prompt.png" width="560" alt="The inline prompt box open in the editor under load_config, with an instruction typed">
+</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/editor-context-menu.png" width="480" alt="Editor context menu with Ask AI, AI: Explain, AI: Fix and AI: Add Docstring">
+</p>
 
 </details>
 
-### Sessions
+## Debugging with your console
 
-Chats save automatically: per project in `.spyproject/ai-assistant/chat-sessions.json`, otherwise in Spyder's config folder. **Sessions** opens a history browser to search, reopen, duplicate or delete past chats.
+When you ask about an error or a variable, the model can read the latest traceback, the recent console output and the variables in your IPython console, including arrays and DataFrames. It reads them only when the question needs them, and it never runs code. The **Debug** menu has ready-made questions: Explain Error, Fix Traceback, Use Variables, Use Console and Review Changes. With several consoles open, the selector under the model dropdown chooses which one is read.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/debug-menu.png" width="300" alt="Debug menu open under an answer explaining a ZeroDivisionError">
+</p>
+
+## Project files, mentions and sessions
+
+**Project files and git.** When a question needs it, the model can list, read and search the files of your project, and look at `git status`, diffs and recent commits. It stays inside the project folder and skips `.git`, virtual environments and build output. You can turn this off in **Assistant Settings > Advanced > Project access**, where proposed edits have their own switch.
+
+**Mentions.** Type `@` in the chat box to attach a project file (open files are listed first). Its text goes to the model with your message. `Ctrl+Shift+M` in the editor attaches the selected lines, written as `@file.py:12-30`.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/mention-list.png" width="420" alt="The chat box with an @ mention being typed and the list of project files above it">
+</p>
+
+**Sessions.** Chats are saved automatically: in `.spyproject/ai-assistant/chat-sessions.json` when a project is open, otherwise in Spyder's configuration folder. **Sessions** opens a list of past chats to search, reopen, duplicate or delete.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/history-browser.png" width="560" alt="Chat history browser listing saved sessions">
 </p>
 
-### Claude Code, Codex and OpenCode (MCP)
+## Skills
 
-While Spyder runs it serves MCP at `http://127.0.0.1:8769/mcp`, so coding agents can read your editor and consoles and edit files after previewing the change:
+A skill is a set of instructions for the model, kept in a folder with a `SKILL.md` file. Type `/` in the chat box to see your skills and the chat commands. Picking a skill attaches its instructions to that tab until you detach it with `/skill-off`.
+
+The plugin reads the skill folders that Claude Code, Codex and OpenCode already use, so a skill you write once works in all of them. A skill found on your computer is only offered, never switched on by itself: use **Review** in the Skills dialog to add the ones you want.
+
+<details>
+<summary>Where skills are found, and what a skill may do</summary>
+
+Folders are read in this order; when two skills have the same name, the first one wins.
+
+| Scope | Folders |
+|---|---|
+| Project | `.claude/skills/`, `.codex/skills/`, `.opencode/skills/` in the open project |
+| You | `~/.config/spyder-py3/ai-assistant-skills/`, `~/.claude/skills/`, `~/.codex/skills/`, `~/.config/opencode/skills/`, installed Claude plugins, and any folder you add in **Assistant Settings > Advanced > Skills** |
+
+`SKILL.md` starts with YAML frontmatter (`name` and `description` are required), followed by the instructions in Markdown, as in the [Agent Skills specification](https://agentskills.io/specification). The model may also read other files in the skill folder, such as `references/`, `scripts/` or `assets/`, when the instructions point to them.
+
+`/skills` opens the Skills dialog. There you can add or ignore a skill, open its folder, or install one from a folder or a `.zip` file. Installs go to the plugin's own folder, never into another tool's. Ignoring a skill does not change its files in the other tool's folder.
+
+If a skill comes with a script, the model can ask to run it. You see the command and the full text of the script first. Your approval is remembered for that exact script, so if the script changes you are asked again. You can turn scripts off in **Assistant Settings > Advanced > Skills**.
+
+</details>
+
+## Models and providers
+
+**Ollama** is the default. Every model you pull appears in the chat and completion dropdowns.
+
+**Other servers on your computer.** **Refresh Models** also finds llama.cpp, LM Studio, vLLM, Jan and text-generation front ends running on their usual ports. You can add other addresses in **Assistant Settings > Advanced > Providers**.
+
+**OpenAI-compatible endpoints**, in the cloud or self-hosted, are added in **Settings > Provider Profiles...**, each with a name, URL and API key. **Test connection** checks an endpoint before you rely on it. Their models join the same dropdowns.
+
+**Claude Code and Codex**, if installed, appear in the chat's model list and answer with your own login and plan. They only answer: Claude Code runs with all of its tools turned off, and Codex runs in a sandbox that hides your home folder (Linux, with bubblewrap installed). They read and change your files only through this plugin's tools and reviews. You can remove them from the list in **Assistant Settings > Advanced > Providers**.
+
+## Using Spyder from Claude Code, Codex or OpenCode
+
+While Spyder runs, it is also an MCP server at `http://127.0.0.1:8769/mcp`. Coding agents connected to it can read your editor and consoles, and edit files after previewing the change.
 
 ```bash
 claude mcp add --transport http spyder http://127.0.0.1:8769/mcp
 codex mcp add spyder --url http://127.0.0.1:8769/mcp
 ```
 
-**Assistant Settings > MCP** switches the server on or off, sets host and port, shows its status, copies config snippets (OpenCode included) and launches each agent in your project folder.
+In **Assistant Settings > Advanced** you can switch the server on or off, set its host and port, see its status, copy the setup for each agent (OpenCode included) and start an agent in your project folder.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/settings-advanced.png" width="560" alt="Advanced tab of Assistant Settings with the embedded MCP server status and launch buttons">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/settings-advanced.png" width="560" alt="Advanced tab of Assistant Settings with providers, project access, skills and the embedded MCP server">
 </p>
 
 <details>
-<summary>MCP tools and edit safety</summary>
+<summary>MCP tools, and how edits stay safe</summary>
 
 | Area | Tools |
 |---|---|
@@ -163,37 +212,25 @@ codex mcp add spyder --url http://127.0.0.1:8769/mcp
 | Git | `git_status`, `git_diff`, `git_log` |
 | Consoles | `get_consoles`, `get_variables`, `inspect_variable`, `get_traceback`, `get_console_output`, `execute_console_code` |
 
-An edit must be previewed first, then applied with `confirm=true` and the document hash the preview returned, so a file that changed in the meantime is never overwritten. Saving goes through Spyder's editor. `execute_console_code` takes an optional `shell_id` to target one console.
+An edit must be previewed first. It is then applied with `confirm=true` and the document hash that the preview returned, so a file that changed in the meantime is never overwritten. Saving goes through Spyder's editor. `execute_console_code` takes an optional `shell_id` to choose the console.
 
 </details>
 
-### Other providers
-
-Add OpenAI-compatible endpoints (cloud or self-hosted) under **Provider Profiles...** in the **Settings** menu, each with a name, URL and API key. **Test connection** checks one before you rely on it. Their models join the same dropdowns for chat and completions.
-
-Model servers already running on your computer are found on **Refresh Models**: llama.cpp, LM Studio, vLLM, Jan and text-generation front ends on their usual ports, plus any URL you add under **Assistant Settings > Advanced > Providers**.
-
-**Claude Code** and **Codex**, when installed, appear in the chat's model list and answer with your own login and plan. They answer only: Claude Code runs with all of its tools off, and Codex in a sandbox that hides your home folder (Linux, with bubblewrap installed), so they read and change your files only through this plugin's tools and reviews.
-
-## Choosing a model
-
-Every model you pull appears in the dropdowns. A rough guide:
-
-| GPU memory | Chat model | Download |
-|---|---|---|
-| 8 GB | `qwen2.5:7b` | 4.7 GB |
-| 12 GB | `qwen2.5:14b` | 9 GB |
-| 16 GB | `gpt-oss:20b` | 14 GB |
-| 16 GB + 64 GB RAM | `qwen3-coder-next` (80B MoE, 3B active; the plugin default) | 52 GB |
-
-Completions use the chat model unless a separate completion model is installed and selected. A small coder model is faster: `ollama pull qwen2.5-coder:3b` (1.9 GB). Without a GPU, Ollama runs on the CPU, more slowly.
-
 ## Settings
 
-The chat pane's **Settings** button opens a menu: **Assistant Settings...**, **Tab settings...** and **Provider Profiles...**. Assistant Settings has four tabs — **Chat** (chat model, its defaults, prompt templates), **Completions** (completion model, ghost-text timing, shortcuts), **Appearance** (theme, fonts, message bubbles) and **Advanced** (Ollama host, project access, the embedded MCP server). **Tab settings...** holds the current tab's chat mode, temperature and max tokens; the button reads `Settings*` while a tab differs from the defaults.
+The **Settings** button in the chat pane opens a menu with **Assistant Settings...**, **Tab settings...** and **Provider Profiles...**.
+
+| Assistant Settings tab | What it holds |
+|---|---|
+| **Chat** | Default chat model, temperature and max tokens, system prompt, the prompts behind the editor actions |
+| **Completions** | Completion model and its defaults, ghost-text timing, Spyder's popup, keyboard shortcuts |
+| **Appearance** | Color theme, chat and code fonts, message bubbles |
+| **Advanced** | Ollama host, providers, project access, skills, the MCP server and agent setup |
+
+**Tab settings...** holds the chat mode, temperature and max tokens of the current tab. While a tab differs from the defaults, the button reads `Settings*`.
 
 <details>
-<summary>Screenshot</summary>
+<summary>Screenshot of the Chat tab</summary>
 
 <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/settings-chat.png" width="560" alt="Chat tab of Assistant Settings">
 
@@ -201,22 +238,22 @@ The chat pane's **Settings** button opens a menu: **Assistant Settings...**, **T
 
 ## Troubleshooting
 
-| Problem | Fix |
+| Problem | What to do |
 |---|---|
-| No models in the dropdown | Check that Ollama runs: `curl http://localhost:11434/api/tags`. Pull a model if the list is empty. For a provider profile, check that the endpoint answers on `/v1/models`. |
-| No inline suggestions | Check the status bar. `AI: offline`: the model or provider can't be reached. `AI: disabled`: completions are off (**Assistant Settings > Completions**). |
-| AI Chat missing from **View > Panes** | The plugin is in a different environment from Spyder. Run `python -c "import spyder_ai_assistant"` with Spyder's Python. |
-| Slow answers or high memory use | Use a smaller model. The first request waits for the model to load. `ollama ps` lists loaded models, `ollama stop <model>` unloads one. |
-| Vague answers about variables or errors | Kernel inspection needs a model that follows instructions well. Qwen models work reliably. |
+| No models in the dropdown | Check that Ollama is running: `curl http://localhost:11434/api/tags`. If the list is empty, pull a model. For a provider profile, check that the endpoint answers on `/v1/models`. |
+| No suggestions in the editor | Look at the status bar. `AI: offline` means the model or provider cannot be reached. `AI: disabled` means completions are off (**Assistant Settings > Completions**). |
+| AI Chat is missing from **View > Panes** | The plugin is installed in a different environment from Spyder. Run `python -c "import spyder_ai_assistant"` with Spyder's Python. |
+| Slow answers or high memory use | Use a smaller model. The first request waits for the model to load. `ollama ps` lists the loaded models, `ollama stop <model>` unloads one. |
+| Vague answers about variables or errors | Reading the console needs a model that follows instructions well. Qwen models work reliably. |
 
 ## Roadmap
 
-Next up: session pinning and labels, more provider types, guided Ollama setup and model downloads, completions that suggest multi-site edits, and agent workflows with approval steps.
+Planned next: pinning and labelling sessions, more provider types, guided Ollama setup and model downloads, completions that suggest edits in several places, and agent workflows with approval steps.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, architecture, validation and releases.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, architecture, validation and releases.
 
 ## License
 
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): free for non-commercial use with attribution. See [LICENSE](LICENSE).
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): free for non-commercial use, with attribution. See [LICENSE](LICENSE).

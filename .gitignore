@@ -31,3 +31,8 @@ CLAUDE.md
 /tools
 /archive
 .claude/
+
+# Maintainer notes (local only)
+/docs/validation-workflow.md
+/docs/release-workflow.md
+/docs/api-reference/
