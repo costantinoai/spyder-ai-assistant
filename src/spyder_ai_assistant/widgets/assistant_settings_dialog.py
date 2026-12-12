@@ -342,6 +342,16 @@ class AssistantSettingsDialog(QDialog):
         )
         self.discovery_urls_edit.setMaximumHeight(60)
         provider_layout.addWidget(self.discovery_urls_edit)
+        self.cli_agents_checkbox = QCheckBox(
+            "Offer Claude Code and Codex in the model list", provider_group
+        )
+        self.cli_agents_checkbox.setToolTip(
+            "When installed, they answer through your own login. Answer-only: "
+            "Claude Code runs with every tool off; Codex in a read-only sandbox. "
+            "They read and edit your files only through this plugin's tools "
+            "and reviews. Each answer uses your Claude or Codex plan."
+        )
+        provider_layout.addWidget(self.cli_agents_checkbox)
         provider_button_row = QHBoxLayout()
         self.refresh_models_btn = QPushButton("Refresh Models", provider_group)
         self.refresh_models_btn.clicked.connect(self.refresh_models_requested.emit)
@@ -1103,6 +1113,7 @@ class AssistantSettingsDialog(QDialog):
         self.skills_enabled_checkbox.setChecked(settings["skills_enabled"])
         self.skill_extra_dirs_edit.setPlainText(settings["skill_extra_dirs"])
         self.discover_local_checkbox.setChecked(settings["discover_local_servers"])
+        self.cli_agents_checkbox.setChecked(settings["cli_agents_enabled"])
         self.discovery_urls_edit.setPlainText(settings["discovery_extra_urls"])
         self.skill_max_body_spin.setValue(settings["skill_max_body_chars"])
         self.skill_scripts_checkbox.setChecked(settings["skill_scripts_enabled"])
@@ -1278,6 +1289,7 @@ class AssistantSettingsDialog(QDialog):
             "skills_enabled": bool(self.skills_enabled_checkbox.isChecked()),
             "skill_extra_dirs": self.skill_extra_dirs_edit.toPlainText(),
             "discover_local_servers": bool(self.discover_local_checkbox.isChecked()),
+            "cli_agents_enabled": bool(self.cli_agents_checkbox.isChecked()),
             "discovery_extra_urls": self.discovery_urls_edit.toPlainText(),
             "skill_max_body_chars": int(self.skill_max_body_spin.value()),
             "skill_scripts_enabled": bool(self.skill_scripts_checkbox.isChecked()),

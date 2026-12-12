@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
 
 import httpx
 
 from spyder_ai_assistant.utils.provider_profiles import compatible_api_url
 
+from spyder_ai_assistant.backend import cli_providers
 from spyder_ai_assistant.backend.client import OllamaClient
+from spyder_ai_assistant.backend.provider_base import BaseChatProvider, ChatProviderModel
 from spyder_ai_assistant.backend.discovery import (
     candidate_urls,
     discover_servers,
@@ -36,82 +37,6 @@ from spyder_ai_assistant.utils.provider_profiles import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ChatProviderModel:
-    """One provider-aware chat model entry for the unified selector."""
-
-    provider_id: str
-    provider_label: str
-    name: str
-    provider_kind: str = ""
-    profile_id: str = ""
-    endpoint: str = ""
-    family: str = ""
-    parameter_size: str = ""
-    quantization: str = ""
-    size_gb: float = 0.0
-
-    def to_payload(self):
-        """Return one serializable dict for the UI layer."""
-        return {
-            "provider_id": self.provider_id,
-            "provider_label": self.provider_label,
-            "name": self.name,
-            "provider_kind": self.provider_kind or self.provider_id,
-            "profile_id": self.profile_id,
-            "endpoint": self.endpoint,
-            "family": self.family,
-            "parameter_size": self.parameter_size,
-            "quantization": self.quantization,
-            "size_gb": self.size_gb,
-        }
-
-
-class BaseChatProvider:
-    """Small common interface for chat backends."""
-
-    provider_id = ""
-    provider_label = ""
-    provider_kind = ""
-    profile_id = ""
-    endpoint = ""
-    enabled = True
-
-    def is_configured(self):
-        """Return True when the provider should participate in discovery."""
-        raise NotImplementedError
-
-    def list_models(self):
-        """Return available chat models as ``ChatProviderModel`` entries."""
-        raise NotImplementedError
-
-    def chat_stream(self, model, messages, options=None):
-        """Yield streaming chat chunks in the worker's common format."""
-        raise NotImplementedError
-
-    def close(self):
-        """Release network resources; providers without a client do nothing."""
-        client = getattr(self, "_client", None)
-        closer = getattr(client, "close", None)
-        if callable(closer):
-            try:
-                closer()
-            except Exception as error:  # pragma: no cover - best effort
-                logger.debug("Ignoring provider client close error: %s", error)
-
-    def describe(self):
-        """Return one UI-facing provider diagnostic record."""
-        return {
-            "provider_id": self.provider_id,
-            "provider_label": self.provider_label,
-            "provider_kind": self.provider_kind or self.provider_id,
-            "profile_id": self.profile_id,
-            "endpoint": self.endpoint,
-            "enabled": bool(self.enabled),
-            "configured": bool(self.is_configured()),
-        }
 
 
 class OllamaChatProvider(BaseChatProvider):
@@ -498,6 +423,9 @@ class ChatProviderRegistry:
                 self._settings.get("ollama_host", DEFAULT_OLLAMA_HOST)
             )
         }
+        # Claude Code and Codex, answer-only, when installed (ledger 25).
+        if self._settings.get("cli_agents_enabled", True):
+            providers.update(cli_providers.build_cli_providers())
         for profile in profiles:
             if profile.get("provider_kind") != PROVIDER_KIND_OPENAI_COMPATIBLE:
                 continue

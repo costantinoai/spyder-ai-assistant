@@ -50,6 +50,13 @@
   move between changes from anywhere in the dialog
 - if the document changed between the review and the confirmation, nothing
   is applied and the transcript says so
+- **Local model servers are found.** Refresh Models tries the usual local
+  ports of llama.cpp, LM Studio, vLLM, Jan and text-generation front ends,
+  plus URLs you add, and lists each server that answers
+- **Claude Code and Codex in the chat.** When installed they appear in the
+  model list and answer with your own login. Answer-only: Claude Code runs
+  with every tool off; Codex in a bubblewrap sandbox that hides the home
+  folder, and is not offered without bubblewrap
 - **@ file mentions** (issue #4). Type @ in the chat box to pick a project
   file (open files first); its text goes to the model with the message, and
   a notice under the message says what was attached or why not. Ctrl+Shift+M
@@ -97,6 +104,9 @@
 
 ### Fixed
 
+- A chat request to an Ollama server that stopped answering hung until Stop;
+  the client now gives up after 5 s without a connection and 300 s without a
+  piece of the answer.
 - A turn that kept requesting tools past the per-turn limit left the prompt
   without an answer in the saved history. The exchange is now closed with
   the error, so a restore shows what happened and Regenerate still retries.

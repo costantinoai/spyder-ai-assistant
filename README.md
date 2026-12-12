@@ -171,6 +171,10 @@ An edit must be previewed first, then applied with `confirm=true` and the docume
 
 Add OpenAI-compatible endpoints (cloud or self-hosted) under **Provider Profiles...** in the **Settings** menu, each with a name, URL and API key. **Test connection** checks one before you rely on it. Their models join the same dropdowns for chat and completions.
 
+Model servers already running on your computer are found on **Refresh Models**: llama.cpp, LM Studio, vLLM, Jan and text-generation front ends on their usual ports, plus any URL you add under **Assistant Settings > Advanced > Providers**.
+
+**Claude Code** and **Codex**, when installed, appear in the chat's model list and answer with your own login and plan. They answer only: Claude Code runs with all of its tools off, and Codex in a sandbox that hides your home folder (Linux, with bubblewrap installed), so they read and change your files only through this plugin's tools and reviews.
+
 ## Choosing a model
 
 Every model you pull appears in the dropdowns. A rough guide:

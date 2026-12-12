@@ -17,6 +17,13 @@ from ollama import Client
 
 logger = logging.getLogger(__name__)
 
+# The ollama package waits forever by default, so a server that stops
+# answering left a chat request hanging until Stop. Connecting must be quick;
+# between two pieces of an answer a large model may first have to load, so
+# that wait is long but finite.
+OLLAMA_CONNECT_TIMEOUT_S = 5.0
+OLLAMA_READ_TIMEOUT_S = 300.0
+
 # How long Ollama keeps the model resident after a request. Ollama's default
 # is five minutes, after which the next completion pays a full model load
 # (several seconds for a 9 GB model). Inline completions are bursty with
@@ -154,7 +161,10 @@ class OllamaClient:
 
     def __init__(self, host=DEFAULT_OLLAMA_HOST):
         self._host = host
-        self._client = Client(host=host)
+        self._client = Client(
+            host=host,
+            timeout=httpx.Timeout(OLLAMA_READ_TIMEOUT_S, connect=OLLAMA_CONNECT_TIMEOUT_S),
+        )
         # Track models that don't support FIM (suffix) to avoid retrying
         self._fim_unsupported_models = set()
 

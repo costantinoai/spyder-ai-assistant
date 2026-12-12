@@ -157,6 +157,9 @@ ASSISTANT_CONF_DEFAULTS = {
     # Local OpenAI-compatible servers (llama.cpp, LM Studio, vLLM, ...) found
     # on refresh, plus URLs the person adds, one per line (ledger 24).
     "discover_local_servers": True,
+    # Claude Code and Codex in the model list, answer-only, when installed
+    # (ledger 25).
+    "cli_agents_enabled": True,
     "discovery_extra_urls": "",
     "project_edits_enabled": DEFAULT_PROJECT_EDITS_ENABLED,
     "mcp_host": DEFAULT_MCP_HOST,
@@ -387,6 +390,7 @@ class AssistantSettings:
     mcp_enabled: bool = True
     project_tools_enabled: bool = True
     discover_local_servers: bool = True
+    cli_agents_enabled: bool = True
     discovery_extra_urls: str = ""
     project_edits_enabled: bool = DEFAULT_PROJECT_EDITS_ENABLED
     mcp_host: str = DEFAULT_MCP_HOST
@@ -485,6 +489,7 @@ class AssistantSettings:
             discover_local_servers=_normalize_bool(
                 values.get("discover_local_servers", True), True
             ),
+            cli_agents_enabled=_normalize_bool(values.get("cli_agents_enabled", True), True),
             discovery_extra_urls=_normalize_string(values.get("discovery_extra_urls", "")),
             project_edits_enabled=_normalize_bool(
                 values.get("project_edits_enabled", DEFAULT_PROJECT_EDITS_ENABLED),
@@ -747,6 +752,7 @@ class AssistantSettings:
             "openai_compatible_base_url": self.openai_compatible_base_url,
             "openai_compatible_api_key": self.openai_compatible_api_key,
             "discover_local_servers": self.discover_local_servers,
+            "cli_agents_enabled": self.cli_agents_enabled,
             "discovery_extra_urls": self.discovery_extra_urls,
         }
 

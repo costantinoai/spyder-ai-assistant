@@ -170,6 +170,25 @@ access moved to **Advanced**.
 
 Behavior changes apply immediately to all open editors.
 
+### Advanced: providers
+
+- `discover_local_servers` (default on): on Refresh Models, 127.0.0.1 is tried
+  on the usual ports of llama.cpp (8080), LM Studio (1234), vLLM (8000), Jan
+  (1337) and text-generation front ends (5000, 5001); every server whose
+  `/v1/models` answers is listed as "Local server (host:port)". Ollama and
+  endpoints set up as profiles are not tried again; a server that stopped is
+  dropped on the next refresh.
+- `discovery_extra_urls`: more server URLs to try, one per line.
+- `cli_agents_enabled` (default on): Claude Code and Codex, when installed (found
+  on the PATH or in the usual install folders, nvm included), appear in the
+  chat's model list. The tab's conversation goes to `claude -p` or `codex exec`
+  on stdin and the answer comes back into the tab. Answer-only: Claude Code runs
+  with `--safe-mode --tools ""` and no MCP servers; Codex runs read-only, without
+  approvals or user config, inside bubblewrap with the home folder hidden except
+  its own `~/.codex` (without bubblewrap it is not offered). Each answer uses the
+  person's own Claude or Codex plan. The Ollama client gives up after 5 s
+  without a connection and 300 s without a piece of the answer.
+
 ### Advanced: project access
 
 - `project_tools_enabled` (default on): the model may list, read and search
