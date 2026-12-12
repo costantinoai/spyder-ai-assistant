@@ -18,8 +18,12 @@ MENTION_PREFIX = "@"
 # read tool's character limit, and a small local model's context is finite.
 MAX_MENTIONS = 8
 
-# "@path" or "@path:start-end", not preceded by a non-space character.
-_MENTION_RE = re.compile(r"(?<!\S)@([^\s@:]+)(?::(\d+)-(\d+))?(?=\s|$|[,.;!?)])")
+# "@path" or "@path:start-end", at the start or after a space or an opening
+# bracket. The path does not end in punctuation, so a sentence can go on
+# after it: "and @a.py?" mentions a.py.
+_MENTION_RE = re.compile(
+    r"(?<![^\s(\[])@([^\s@:]*[^\s@:.,;!?)\]'\"])(?::(\d+)-(\d+))?(?![^\s.,;!?)\]'\"])"
+)
 
 
 def resolve_mention_token(text, cursor_position):
