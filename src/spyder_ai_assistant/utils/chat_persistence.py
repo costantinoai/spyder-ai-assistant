@@ -311,9 +311,26 @@ def _normalize_messages(messages):
         notices = _normalize_notices(message.get("notices")) if role == "assistant" else []
         if notices:
             entry["notices"] = notices
+        # The files a user message mentioned, as they were read when it was
+        # sent, so the model gets the same text again after a restore.
+        attachments = _normalize_attachments(message.get("attachments")) if role == "user" else []
+        if attachments:
+            entry["attachments"] = attachments
         normalized.append(entry)
 
     return normalized
+
+
+def _normalize_attachments(attachments):
+    """Return the valid ``{"path", "lines", "text", "error"}`` attachments, in order."""
+    if not isinstance(attachments, list):
+        return []
+    keys = ("path", "lines", "text", "error")
+    return [
+        {key: item[key] for key in keys}
+        for item in attachments
+        if isinstance(item, dict) and all(isinstance(item.get(key), str) for key in keys)
+    ]
 
 
 def _normalize_notices(notices):

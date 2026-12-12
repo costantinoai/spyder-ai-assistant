@@ -12,6 +12,7 @@ from spyder_ai_assistant.utils.assistant_settings import (
     ASSISTANT_APPEARANCE_KEYS,
     AssistantSettings,
 )
+from spyder_ai_assistant.utils.mentions import describe_attachments
 
 # Both views batch streaming work and interpret proximity to the bottom alike.
 STREAM_RENDER_INTERVAL_MS = 33
@@ -53,13 +54,17 @@ def replay_messages(display, messages):
     either. A reply's notices (a proposed edit and its outcome, a turn
     stopped at the limit) come before the reply, where they appeared while
     it was being written. A reply with no text, which is how a stopped turn
-    is saved, shows its notices alone. Other roles are not drawn.
+    is saved, shows its notices alone. A user message's attachments (its @
+    mentions) are named in a notice after it. Other roles are not drawn.
     """
     for message in messages or []:
         role = message.get("role")
         content = message.get("content", "")
         if role == ROLE_USER:
             display.append_user_message(content)
+            # What the message's @ mentions attached, as shown when it was sent.
+            if message.get("attachments"):
+                display.append_info(describe_attachments(message["attachments"]))
         elif role == ROLE_ASSISTANT:
             for notice in message.get("notices") or []:
                 _NOTICE_DRAWERS[notice["level"]](display, notice["text"])
