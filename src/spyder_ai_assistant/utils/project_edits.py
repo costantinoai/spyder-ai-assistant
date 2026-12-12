@@ -199,7 +199,9 @@ def build_edit_result(proposal, root, accepted, total):
         "root": root,
         "payload": {
             "path": proposal["relative"],
-            "changes_applied": f"{accepted} of {total}",
+            "accepted": accepted,
+            "total": total,
+            "new_file": bool(proposal["is_new_file"]),
             "outcome": build_edit_observation(
                 proposal["relative"], accepted, total, proposal["is_new_file"]
             ),
@@ -207,3 +209,29 @@ def build_edit_result(proposal, root, accepted, total):
         "query_note": "",
         "error": "",
     }
+
+
+def describe_edit_notice(request, result):
+    """The transcript notice for one proposal and its outcome.
+
+    Written for the person, unlike ``build_edit_observation``, which is
+    written for the model: what happened to which file, and for an applied
+    edit that it sits unsaved in the editor. Returns ``{"level", "text"}``;
+    a refusal is a warning with its reason, anything the person decided is
+    information.
+    """
+    payload = result.get("payload") or {}
+    path = payload.get("path") or ((request or {}).get("args") or {}).get("path") or "a file"
+    if not result.get("ok"):
+        return {
+            "level": "warning",
+            "text": f"Proposed edit to {path} not applied: {result.get('error', '')}".rstrip(),
+        }
+    accepted, total = payload.get("accepted", 0), payload.get("total", 0)
+    if not accepted:
+        text = f"Edit to {path} proposed and rejected; nothing changed."
+    elif payload.get("new_file"):
+        text = f"Created {path} and opened it in the editor."
+    else:
+        text = f"Edit to {path}: {accepted} of {total} changes applied in the editor, not saved."
+    return {"level": "info", "text": text}

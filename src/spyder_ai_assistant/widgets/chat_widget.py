@@ -901,6 +901,16 @@ class ChatWidget(PluginMainWidget):
             self._on_error(payload)
             return
 
+        if action == "limit":
+            # Stopped at the tool-call limit: the exchange is closed with
+            # the error, so the prompt does not dangle in the history.
+            self._turn_ctrl.close_turn_at_limit(session, payload)
+            self._notify_session_state_changed("turn-limit")
+            self._turn_ctrl.finish_turn()
+            self._set_generating(False)
+            self.status_label.setText("Error")
+            return
+
         if action == "runtime_continue":
             self._dispatch_messages(
                 session,
@@ -933,9 +943,13 @@ class ChatWidget(PluginMainWidget):
 
         if session:
             session.display.finish_assistant_message()
-            session.messages.append({
-                "role": "assistant", "content": payload
-            })
+            reply = {"role": "assistant", "content": payload}
+            # What the turn showed about proposed edits is saved with the
+            # reply, so a restored session shows it again.
+            notices = self._turn_ctrl.turn_notices()
+            if notices:
+                reply["notices"] = notices
+            session.messages.append(reply)
             session.touch()
             self._refresh_session_title(session)
             self._notify_session_state_changed("assistant-response")
