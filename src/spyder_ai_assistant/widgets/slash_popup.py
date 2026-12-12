@@ -49,6 +49,7 @@ from spyder_ai_assistant.utils.slash_commands import (
     filter_slash_entries,
     resolve_slash_token,
 )
+from spyder_ai_assistant.utils.mentions import MENTION_PREFIX, resolve_mention_token
 
 
 logger = logging.getLogger(__name__)
@@ -225,10 +226,14 @@ class SlashPopupController(QObject):
     ``utils.slash_commands`` -- and the pane is large enough already.
     """
 
-    def __init__(self, chat_input, host, skills_provider=None, parent=None):
+    def __init__(self, chat_input, host, skills_provider=None, mention_provider=None,
+                 parent=None):
         super().__init__(parent)
         self._input = chat_input
         self._host = host
+        # Called for the file rows when an @ mention is being typed: the same
+        # list, keys and placement serve "/" commands and "@" files.
+        self._mention_provider = mention_provider or (lambda: [])
         # Called for the current invocable skills. A callable rather than a
         # list because the set changes as scans finish and as the user
         # enrols things, and the popup must never show a stale list.
@@ -280,16 +285,20 @@ class SlashPopupController(QObject):
         if self._applying:
             return
 
-        token = resolve_slash_token(
-            self._input.toPlainText(), self._input.textCursor().position()
-        )
-        if token is None:
-            self.close()
-            return
+        text = self._input.toPlainText()
+        position = self._input.textCursor().position()
+        token = resolve_slash_token(text, position)
+        if token is not None:
+            source = build_slash_entries(self._skills_provider())
+        else:
+            # Not a "/" command: an @ file mention, if the caret is on one.
+            token = resolve_mention_token(text, position)
+            if token is None:
+                self.close()
+                return
+            source = self._mention_provider()
 
-        entries = filter_slash_entries(
-            build_slash_entries(self._skills_provider()), token["filter_text"]
-        )
+        entries = filter_slash_entries(source, token["filter_text"])
         if not entries:
             # Nothing matches: the list would be an empty box over the
             # transcript, which says less than the input itself does.
@@ -328,7 +337,8 @@ class SlashPopupController(QObject):
     @staticmethod
     def _format_name(entry):
         """Return the name as it is typed, so the row matches the input."""
-        return f"{SLASH_PREFIX}{entry['name']}"
+        prefix = MENTION_PREFIX if entry.get("kind") == "file" else SLASH_PREFIX
+        return f"{prefix}{entry['name']}"
 
     def _place(self):
         """Position and size the popup from the pure geometry rules."""
@@ -407,6 +417,25 @@ class SlashPopupController(QObject):
 
         self._popup.setCurrentRow(target)
 
+    def _accept_mention(self, path):
+        """Replace the @ token at the caret with ``@path`` and a space."""
+        text = self._input.toPlainText()
+        token = resolve_mention_token(text, self._input.textCursor().position())
+        if token is None:
+            return False
+        mention = f"{MENTION_PREFIX}{path} "
+        self._applying = True
+        try:
+            self._input.setPlainText(text[: token["start"]] + mention + text[token["end"]:])
+            cursor = self._input.textCursor()
+            cursor.setPosition(token["start"] + len(mention))
+            self._input.setTextCursor(cursor)
+        finally:
+            self._applying = False
+        self.close()
+        logger.debug("Mention of '%s' accepted", path)
+        return True
+
     def accept_current(self):
         """Write the highlighted entry into the input. Returns True when done.
 
@@ -423,6 +452,8 @@ class SlashPopupController(QObject):
         name = entry.get("name", "")
         if not name:
             return False
+        if entry.get("kind") == "file":
+            return self._accept_mention(name)
 
         token = resolve_slash_token(
             self._input.toPlainText(), self._input.textCursor().position()
