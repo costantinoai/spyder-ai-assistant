@@ -8,10 +8,13 @@ plugin's tools and reviews, like the local models.
 
 - Claude Code: ``claude -p --safe-mode --tools ""`` with no MCP servers and no
   saved session; its stream is read event by event, so the answer streams in.
-- Codex has no switch that removes its shell tool. ``codex exec`` runs with a
-  read-only sandbox, no approval prompts, the user config and its MCP
-  servers not loaded, nothing saved, from an empty temporary folder: it can
-  write nothing and is asked only to answer. It sends its answer whole.
+- Codex has no switch that removes its shell tool, and its read-only sandbox
+  still reads every file the person can (security review of 3efad4e). So
+  ``codex exec`` runs inside a bubblewrap sandbox built from an allowlist:
+  the system folders, Codex's own folder (its login) and install, and an
+  empty working folder; home is otherwise an empty tmpfs. Inside it Codex
+  runs read-only, without approval prompts, user config or saved session.
+  Without bubblewrap Codex is not offered. It sends its answer whole.
 
 The conversation goes in on stdin (a long chat would exceed the argument
 limit). Written for the chat worker's thread; closing the stream (Stop)
@@ -96,8 +99,10 @@ class CliChatProvider(BaseChatProvider):
     provider_kind = PROVIDER_KIND_CLI
     model_name = ""
 
-    def __init__(self, path):
+    def __init__(self, path, bwrap=""):
         self._path = path or ""
+        # Only Codex uses it: the sandbox its command runs in.
+        self._bwrap = bwrap or ""
         self.endpoint = self._path
 
     def is_configured(self):
@@ -234,6 +239,7 @@ class CodexChatProvider(CliChatProvider):
 
     def _command(self, system, folder):
         return [
+            *self._sandbox(folder),
             self._path,
             "exec",
             "--json",
@@ -248,6 +254,79 @@ class CodexChatProvider(CliChatProvider):
             folder,
             "-",
         ]
+
+    def _sandbox(self, folder):
+        """The bubblewrap prefix: system folders, Codex's own, the work folder.
+
+        An allowlist rather than hiding things one by one: home (and every
+        other home) is an empty tmpfs, /run/user (agent and keyring sockets)
+        is not mounted, and only these are visible: /usr, /etc and DNS, Codex's
+        folder (read-write: it refreshes its login there), the command's own
+        folder and its package folder (read-only), and the empty working
+        folder.
+        """
+        home = os.path.expanduser("~")
+        codex_home = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
+        # The command's own folder (node sits beside it in an nvm install) and
+        # the folder its real file is in: never a parent such as ~/.local,
+        # which holds other data.
+        command_dir = os.path.dirname(self._path)
+        real = os.path.realpath(self._path)
+        package_dir = (
+            os.path.dirname(os.path.dirname(real))
+            if real.endswith(".js")
+            else os.path.dirname(real)
+        )
+        args = [
+            self._bwrap,
+            "--die-with-parent",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/sbin",
+            "/sbin",
+            "--ro-bind",
+            "/etc",
+            "/etc",
+            "--ro-bind-try",
+            "/run/systemd/resolve",
+            "/run/systemd/resolve",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/home",
+        ]
+        if os.path.isdir(codex_home):
+            args += ["--bind", codex_home, codex_home]
+        for path in dict.fromkeys((command_dir, package_dir)):
+            if not path.startswith("/usr/"):
+                args += ["--ro-bind", path, path]
+        args += [
+            "--bind",
+            folder,
+            folder,
+            "--chdir",
+            folder,
+            "--setenv",
+            "HOME",
+            home,
+            "--",
+        ]
+        return args
 
     def _stdin(self, system, transcript):
         # Codex takes no separate system prompt here: it leads the input.
@@ -271,13 +350,18 @@ class CodexChatProvider(CliChatProvider):
 
 
 def build_cli_providers():
-    """The agent providers whose command is installed, by provider id."""
+    """The agent providers whose command is installed, by provider id.
+
+    Codex also needs bubblewrap: without the sandbox that hides home it is
+    not offered.
+    """
     providers = {}
-    for provider_class, command in (
-        (ClaudeCodeChatProvider, "claude"),
-        (CodexChatProvider, "codex"),
-    ):
-        path = find_cli(command)
-        if path:
-            providers[provider_class.provider_id] = provider_class(path)
+    claude = find_cli("claude")
+    if claude:
+        providers[ClaudeCodeChatProvider.provider_id] = ClaudeCodeChatProvider(claude)
+    codex, bwrap = find_cli("codex"), find_cli("bwrap")
+    if codex and bwrap:
+        providers[CodexChatProvider.provider_id] = CodexChatProvider(codex, bwrap=bwrap)
+    elif codex:
+        logger.info("Codex is installed but bubblewrap is not; Codex is not offered")
     return providers
