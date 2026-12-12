@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from qtpy.QtCore import QUrl
 from qtpy.QtGui import QDesktopServices
@@ -125,6 +126,21 @@ def index_from_authority(host):
             value = value * 256 + int(label)
         return str(value)
     return host
+
+
+_FENCE_LINE_RE = re.compile(r"^[ \t]*```", re.MULTILINE)
+
+
+def has_code_block(text):
+    """Whether an assistant message's answer holds a fenced code block.
+
+    Such a reply is given the whole width of the pane: code wraps badly in
+    a narrow bubble and is where the lost quarter of the width hurts. Code
+    quoted inside the model's reasoning does not count; the reasoning is
+    not what the person came for.
+    """
+    _thinking, answer, _closed = split_thinking(text)
+    return bool(_FENCE_LINE_RE.search(answer))
 
 
 def split_anchor(url):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import hashlib
 import re
 
 from spyder_ai_assistant.utils.text_positions import python_index, utf16_length
@@ -232,6 +233,186 @@ def build_code_apply_diff(before_text, after_text, context_lines=3):
             # Same marker git uses, so the difference is visible.
             rendered.append(line + "\n\\ No newline at end of file\n")
     return "".join(rendered).rstrip("\n")
+
+
+# --- Hunks: reviewing a change piece by piece --------------------------------
+def split_into_hunks(before_text, after_text):
+    """Take a change apart into the separate edits a person can judge.
+
+    Each run of lines that differs between the two texts is one hunk, in
+    document order. Unchanged lines between two edits keep them apart, so
+    two fixes in one function are two decisions, not one.
+
+    A hunk is a dict:
+        index: its position in the list, the name a decision refers to.
+        before_start: 1-based line in the original where it begins. An
+            insertion covers no original line and sits before this line.
+        before_count: how many original lines it replaces (0 = insertion).
+        after_start, after_count: the same for the proposed text.
+        before_lines, after_lines: the lines themselves, each with its own
+            line ending, so Windows endings and a missing final newline are
+            carried through untouched.
+    """
+    before_lines = (before_text or "").splitlines(keepends=True)
+    after_lines = (after_text or "").splitlines(keepends=True)
+    # autojunk off: its heuristic drops "popular" lines in long files, which
+    # would merge unrelated edits into one large hunk.
+    matcher = difflib.SequenceMatcher(None, before_lines, after_lines, autojunk=False)
+    hunks = []
+    for tag, before_from, before_to, after_from, after_to in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        hunks.append({
+            "index": len(hunks),
+            "before_start": before_from + 1,
+            "before_count": before_to - before_from,
+            "after_start": after_from + 1,
+            "after_count": after_to - after_from,
+            "before_lines": before_lines[before_from:before_to],
+            "after_lines": after_lines[after_from:after_to],
+        })
+    return hunks
+
+
+def apply_hunks(before_text, hunks, accepted):
+    """Return the original text with only the accepted hunks applied.
+
+    ``accepted`` holds hunk indexes. Every hunk is checked against the text
+    before anything is built: a hunk whose original lines are not where it
+    says they are was made for a different text, and applying it would
+    write the change to the wrong place. That raises ``ValueError``; a
+    caller shows it as "the document changed since the preview".
+    """
+    lines = (before_text or "").splitlines(keepends=True)
+    accepted = set(accepted)
+    result = []
+    position = 0
+    for hunk in sorted(hunks, key=lambda item: item["before_start"]):
+        start = hunk["before_start"] - 1
+        end = start + hunk["before_count"]
+        if start < position or end > len(lines) or lines[start:end] != hunk["before_lines"]:
+            raise ValueError(
+                "Hunk %d does not match the text it is applied to." % hunk["index"]
+            )
+        # The untouched lines up to this hunk, then one side of the hunk.
+        result.extend(lines[position:start])
+        chosen = "after_lines" if hunk["index"] in accepted else "before_lines"
+        result.extend(hunk[chosen])
+        position = end
+    result.extend(lines[position:])
+    return "".join(result)
+
+
+def format_hunk_review(before_text, hunks, accepted, context_lines=2):
+    """Render every hunk as text a person can read and decide on.
+
+    Returns ``(text, header_lines)``: the review text, and for each hunk the
+    0-based line of its header in that text, so a view can scroll to it.
+
+    Each hunk gets a header saying whether it will be applied, then a few
+    unchanged lines for orientation (two-space margin), the lines it removes
+    (``- ``) and the lines it adds (``+ ``). A rejected hunk is shown in
+    full as well: a person has to see what they are turning down.
+    """
+    lines = (before_text or "").splitlines(keepends=True)
+    accepted = set(accepted)
+    total = len(hunks)
+    output = []
+    header_lines = []
+
+    def emit(marker, raw_lines):
+        """Add lines to the output under one margin marker."""
+        output.extend(f"{marker} {raw.rstrip(chr(13) + chr(10))}" for raw in raw_lines)
+
+    for number, hunk in enumerate(hunks, start=1):
+        start = hunk["before_start"] - 1
+        end = start + hunk["before_count"]
+        state = "[x]" if hunk["index"] in accepted else "[ ]"
+        header = f"{state} Change {number} of {total} \u00b7 line {hunk['before_start']}"
+        if hunk["index"] not in accepted:
+            header += " (rejected: stays as it is)"
+        if output:
+            output.append("")
+        header_lines.append(len(output))
+        output.append(header)
+        emit(" ", lines[max(0, start - context_lines):start])
+        emit("-", hunk["before_lines"])
+        emit("+", hunk["after_lines"])
+        emit(" ", lines[end:end + context_lines])
+    return "\n".join(output), header_lines
+
+
+def document_sha256(text):
+    """One stable fingerprint of a document's text.
+
+    The chat review and the MCP edit tools both refuse to apply a change to
+    a document that is no longer the one that was previewed; they compare
+    this value so that "the same document" means the same thing in both.
+    """
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()
+
+
+def apply_hunks_to_editor(editor, before_text, hunks, accepted):
+    """Apply the accepted hunks to a Qt editor as one undo step.
+
+    ``before_text`` is the text the hunks were made from. If the editor no
+    longer holds it, nothing is touched and ``ValueError`` is raised: the
+    line positions would point at other code.
+
+    The hunks are applied from the last to the first, so replacing one
+    never moves the position of another that is still to come. Positions
+    are converted from Python string offsets to Qt's UTF-16 units, which
+    differ as soon as the text holds a character outside the basic plane.
+    """
+    from qtpy.QtGui import QTextCursor
+
+    if document_sha256(editor.toPlainText()) != document_sha256(before_text):
+        raise ValueError("The document changed since the preview.")
+    # Validates every hunk against the text before the first edit is made.
+    apply_hunks(before_text, hunks, accepted)
+
+    # Python offset of the start of every line, plus the end of the text.
+    line_starts = [0]
+    for line in (before_text or "").splitlines(keepends=True):
+        line_starts.append(line_starts[-1] + len(line))
+
+    chosen = [hunk for hunk in hunks if hunk["index"] in set(accepted)]
+    cursor = editor.textCursor()
+    cursor.beginEditBlock()
+    try:
+        for hunk in sorted(chosen, key=lambda item: item["before_start"], reverse=True):
+            first = hunk["before_start"] - 1
+            start = line_starts[first]
+            end = line_starts[first + hunk["before_count"]]
+            cursor.setPosition(utf16_length(before_text[:start]))
+            cursor.setPosition(utf16_length(before_text[:end]), QTextCursor.KeepAnchor)
+            cursor.insertText("".join(hunk["after_lines"]))
+    finally:
+        cursor.endEditBlock()
+        editor.setTextCursor(cursor)
+
+
+# What ``apply_reviewed_change`` reports when only some hunks were applied;
+# a full apply reports the plan's own effective mode, as it always has.
+APPLY_OUTCOME_PARTIAL = "partial"
+
+
+def apply_reviewed_change(editor, code, plan, hunks, accepted):
+    """Apply what a review accepted; return the mode that was applied.
+
+    The one entry point after a confirmed review. It first refuses a
+    document that is no longer the one the review showed (``ValueError``),
+    for a full and for a partial apply alike. With every hunk accepted the
+    plan goes through ``apply_code_plan`` exactly as before the review
+    existed, so cursor placement and the MCP tools, which share that
+    function, are unchanged. With a subset, only those hunks are written.
+    """
+    if document_sha256(editor.toPlainText()) != document_sha256(plan["document_text"]):
+        raise ValueError("The document changed since the preview.")
+    if len(set(accepted)) == len(hunks):
+        return apply_code_plan(editor, code, plan)
+    apply_hunks_to_editor(editor, plan["document_text"], hunks, accepted)
+    return APPLY_OUTCOME_PARTIAL
 
 
 def preview_text(text, limit=MAX_APPLY_PREVIEW_CHARS):

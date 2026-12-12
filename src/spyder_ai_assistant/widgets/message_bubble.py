@@ -48,6 +48,7 @@ from spyder_ai_assistant.utils.transcript import (
     STARTER_ACTIONS,
     STREAM_RENDER_INTERVAL_MS,
     dispatch_anchor,
+    has_code_block,
     next_stream_interval_ms,
     open_web_link,
     resolve_appearance,
@@ -419,9 +420,19 @@ class MessageRow(QWidget):
         if role == ROLE_USER:
             layout.addStretch(GUTTER_SHARE)
             layout.addWidget(bubble, BUBBLE_WIDTH_SHARE)
+            self._gutter_index = 0
         else:
             layout.addWidget(bubble, BUBBLE_WIDTH_SHARE)
             layout.addStretch(GUTTER_SHARE)
+            self._gutter_index = 1
+
+    def set_full_width(self, full):
+        """Give the bubble the whole row, or return its gutter.
+
+        The gutter is a stretch in the row's layout; taking its share away
+        lets the bubble fill the row without touching the bubble itself.
+        """
+        self.layout().setStretch(self._gutter_index, 0 if full else GUTTER_SHARE)
 
 
 class MessageList(QScrollArea):
@@ -722,6 +733,7 @@ class MessageList(QScrollArea):
         bubble.anchor_clicked.connect(self._on_anchor)
         row = MessageRow(bubble, role, parent=self._canvas)
         row.source = text
+        self._fit_row_width(row, text)
         # Insert before the trailing stretch so rows stay at the top.
         self._column.insertWidget(self._column.count() - 1, row)
         self._rows.append(row)
@@ -732,6 +744,16 @@ class MessageList(QScrollArea):
         """Follow after pending layouts have updated the scrollbar range."""
         if self._follow_bottom and not self._batch_render:
             self._scroll_timer.start(0)
+
+    @staticmethod
+    def _fit_row_width(row, text):
+        """A reply that holds code takes the whole pane width.
+
+        Only the assistant's own replies: the user's messages keep their
+        side, and notices are short. Decided from the message's text, so it
+        is the same for a streamed reply, a restored one and a restyle.
+        """
+        row.set_full_width(row.role == ROLE_ASSISTANT and has_code_block(text))
 
     def _settle_scroll(self):
         """Move to the end, once the layout has settled, if still following."""
@@ -841,6 +863,8 @@ class MessageList(QScrollArea):
         safe = self._stream.safe_text()
         if safe != self._last_safe:
             self._last_safe = safe
+            # A reply widens at the moment its first code block opens.
+            self._fit_row_width(self._stream_row, safe)
             self._stream_bubble.set_html(self._render_content(safe, ROLE_ASSISTANT))
             self._scroll_to_bottom()
         finished = time.monotonic()
@@ -858,6 +882,7 @@ class MessageList(QScrollArea):
             self.discard_assistant_message()
             return
         self._stream_row.source = final
+        self._fit_row_width(self._stream_row, final)
         self._stream_bubble.set_html(self._render_content(final, ROLE_ASSISTANT, track_code_blocks=True))
         self._stream_bubble = None
         self._stream_row = None

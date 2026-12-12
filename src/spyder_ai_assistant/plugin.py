@@ -78,13 +78,8 @@ from spyder_ai_assistant.utils.assistant_settings import (
     GHOST_TEXT_OPTION_KEYS,
     AssistantSettings,
 )
-from spyder_ai_assistant.utils.code_apply import (
-    APPLY_MODE_INSERT,
-    APPLY_MODE_REPLACE,
-    apply_code_plan,
-)
+from spyder_ai_assistant.utils.code_apply import apply_reviewed_change
 from spyder_ai_assistant.utils.logging import configure_package_logging
-from spyder_ai_assistant.utils.ui_stylesheet import apply_dialog_theme
 from spyder_ai_assistant.utils.ui_tokens import ghost_palette
 from spyder_ai_assistant.utils.runtime_context import RuntimeContextService
 from spyder_ai_assistant.widgets.chat_widget import ChatWidget
@@ -1601,14 +1596,12 @@ class AIChatPlugin(SpyderDockablePlugin):
             cursor_position=cursor.position(),
             selection_start=cursor.selectionStart(),
             selection_end=cursor.selectionEnd(),
-            default_mode=(
-                APPLY_MODE_REPLACE if cursor.hasSelection() else APPLY_MODE_INSERT
-            ),
+            # The dialog reads the opening mode from the selection and the
+            # document itself. The review is opened from here rather than from the pane, so
+            # the tokens come from the widget instead of being rebuilt.
+            tokens=getattr(widget, "_ui_tokens", None),
             parent=widget,
         )
-        # The preview is opened from here rather than from the pane, so the
-        # tokens come from the widget instead of being rebuilt.
-        apply_dialog_theme(dialog, getattr(widget, "_ui_tokens", None))
         logger.info(
             "Opened chat code apply preview for %s (selection=%s, cursor=%d)",
             editor_plugin.get_current_filename() or "Untitled",
@@ -1620,15 +1613,28 @@ class AIChatPlugin(SpyderDockablePlugin):
             return
 
         plan = dialog.selected_plan()
+        hunks = dialog.hunks()
+        accepted = dialog.accepted_hunk_indexes()
         logger.info(
-            "Accepted chat code apply preview in %s mode",
-            plan["effective_mode"],
+            "Accepted chat code apply preview in %s mode (%d of %d changes)",
+            plan["effective_mode"], len(accepted), len(hunks),
         )
-        self._apply_code_into_editor(editor, code, plan)
+        self._apply_code_into_editor(editor, code, plan, hunks, accepted)
 
-    def _apply_code_into_editor(self, editor, code, plan):
-        """Apply one reviewed code change into the current editor."""
-        mode = apply_code_plan(editor, code, plan)
+    def _apply_code_into_editor(self, editor, code, plan, hunks=(), accepted=()):
+        """Apply what the review accepted into the current editor.
+
+        A document that changed since the review showed it is not touched:
+        the line positions would point at other code. The pane says so
+        instead, in the transcript, because a message box on this path
+        would stop a person in the middle of their edit.
+        """
+        try:
+            mode = apply_reviewed_change(editor, code, plan, list(hunks), accepted)
+        except ValueError as error:
+            logger.warning("Chat code apply refused: %s", error)
+            self.get_widget().show_apply_refused(str(error))
+            return
         logger.info("Applied chat code after preview in %s mode", mode)
 
     # --- Ghost text routing ---

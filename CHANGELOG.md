@@ -42,10 +42,26 @@
 - **Skills** under Assistant Settings > Advanced: the switch, extra skill
   folders, the instruction limit, and whether bundled scripts may run at all
 
+- **Review a change edit by edit.** `Apply...` splits the proposed change into
+  its separate edits and lists them; accept or reject each one, or all at
+  once, and only the accepted ones reach the editor, as a single undo step.
+  Everything starts accepted, so confirming straight away applies the whole
+  change as before. Arrows and Space work in the list; Alt+Up and Alt+Down
+  move between changes from anywhere in the dialog
+- if the document changed between the review and the confirmation, nothing
+  is applied and the transcript says so
+
 ### Changed
 
+- `Apply...` opens on replacing the function or class of the same name when
+  the reply rewrites one that is in your file and nothing is selected. It
+  used to open on "Insert at cursor" every time; that is still one choice
+  away in the Mode list.
 - Chat messages now use rounded widget bubbles with gradients and shadows.
   The default chat font is 12 points; saved font preferences are preserved.
+- A reply that contains a code block uses the whole width of the pane, so
+  code wraps less in a narrow dock. Replies without code and your own
+  messages keep the bubble width.
 - Appearance changes update existing messages, reasoning, notices and empty-tab
   guidance. Font family, font size, line height, padding, radius and spacing
   apply to the bubble transcript, including direct appearance updates.

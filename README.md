@@ -52,10 +52,10 @@ Restart Spyder, open **View > Panes > AI Chat** and pick your model from the dro
 
 ### Chat about your code
 
-The chat sees your current file, cursor, selection and open tabs. Code blocks in answers have **Copy** and **Apply...**. Apply shows a diff first, then inserts at the cursor, replaces the selection, or replaces the function or class of the same name. One undo reverts it. Right-click a selection for **Ask AI**, **AI: Explain**, **AI: Fix** and **AI: Add Docstring**.
+The chat sees your current file, cursor, selection and open tabs. Code blocks in answers have **Copy** and **Apply...**. Apply shows the change first, split into its separate edits: accept or reject each one, then it inserts at the cursor, replaces the selection, or replaces the function or class of the same name. Nothing touches the editor before you confirm, and one undo reverts it. Right-click a selection for **Ask AI**, **AI: Explain**, **AI: Fix** and **AI: Add Docstring**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/apply-preview.png" width="560" alt="Apply preview dialog showing a unified diff before the editor changes">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/apply-preview.png" width="560" alt="Apply dialog listing the changes of a proposed edit, each with a checkbox, above the removed and added lines">
 </p>
 
 <p align="center">
