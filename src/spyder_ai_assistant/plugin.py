@@ -965,7 +965,7 @@ class AIChatPlugin(SpyderDockablePlugin):
             max_bytes,
         )
 
-        def run():
+        def run_skill_script():
             # Bounded in output, wall clock and process group by the same
             # helper the git calls use; never shell=True.
             code, output, truncated = run_bounded_command(
@@ -991,7 +991,8 @@ class AIChatPlugin(SpyderDockablePlugin):
             }
 
         self._background_tools.submit(
-            run, partial(self._deliver_skill_script_result, resolved, on_result)
+            run_skill_script,
+            partial(self._deliver_skill_script_result, resolved, on_result),
         )
 
     def _deliver_skill_script_result(self, resolved, on_result, output, error):

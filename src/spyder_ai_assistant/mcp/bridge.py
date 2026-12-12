@@ -176,7 +176,9 @@ class SpyderMCPBridge(QObject):
                 return
             request.started = True
         try:
-            request.result = self._execute(request.method_name, **request.kwargs)
+            request.result = self._dispatch_to_handler(
+                request.method_name, **request.kwargs
+            )
         except Exception as error:
             request.error = error
             logger.exception(
@@ -186,7 +188,12 @@ class SpyderMCPBridge(QObject):
         finally:
             request.completed.set()
 
-    def _execute(self, method_name, **kwargs):
+    def _dispatch_to_handler(self, method_name, **kwargs):
+        """Run the ``_handle_<method_name>`` method on Spyder's GUI thread side.
+
+        The bridge methods are found by name so each MCP tool maps to one
+        handler; an unknown name is an error, never a silent no-op.
+        """
         handler = getattr(self, f"_handle_{method_name}", None)
         if handler is None:
             raise ValueError(f"Unsupported bridge method: {method_name}")

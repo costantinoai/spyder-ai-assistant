@@ -352,11 +352,11 @@ class SpyderMCPServer:
         def tool(function):
             """Keep blocking bridge/I/O work off the transport event loop."""
             @wraps(function)
-            async def run(**kwargs):
+            async def run_off_event_loop(**kwargs):
                 return await anyio.to_thread.run_sync(
                     partial(function, **kwargs), limiter=limiter,
                 )
-            return mcp.tool()(run)
+            return mcp.tool()(run_off_event_loop)
 
         @tool
         def get_current_file() -> dict[str, Any]:

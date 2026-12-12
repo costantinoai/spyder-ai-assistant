@@ -10,13 +10,13 @@ from __future__ import annotations
 import json
 import re
 
-from spyder_ai_assistant.utils.project_tools import PROJECT_TOOL_NAMES
 from spyder_ai_assistant.utils.runtime_context import (
     format_runtime_shell,
     format_runtime_variable,
 )
 from spyder_ai_assistant.utils.tool_protocol import (
     PROJECT_EDIT_TOOL_NAMES,
+    PROJECT_TOOL_NAMES,
     RUNTIME_TOOL_NAMES,
     SKILL_TOOL_NAMES,
     is_project_tool,

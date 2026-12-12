@@ -41,7 +41,6 @@ from spyder_ai_assistant.utils.project_files import (
     walk_project_files,
 )
 from spyder_ai_assistant.utils.tool_protocol import (
-    PROJECT_TOOL_NAMES,  # noqa: F401 -- re-exported for existing importers
     FAMILY_PROJECT,
     FAMILY_SKILL,
     tool_family,
@@ -55,11 +54,6 @@ from spyder_ai_assistant.utils.tool_protocol import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Tool names understood by the chat protocol, the MCP server and the plugin
-# dispatcher. Kept as a tuple so the system prompt can list them verbatim.
-# PROJECT_TOOL_NAMES is imported above from utils.tool_protocol, which owns
-# the spellings, and re-exported here for the existing importers.
 
 MAX_READ_CHARS = 20_000
 MAX_FILE_BYTES = 2_000_000
