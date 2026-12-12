@@ -44,6 +44,11 @@ DEFAULT_COMPLETION_SHORTCUT = "Ctrl+Shift+Space"
 # Spyder's "inspect current object"; Ctrl+K is free in Spyder 6.1 and is the
 # issue reporter's key (tasks/21/evidence/shortcut_check.txt).
 DEFAULT_INLINE_PROMPT_SHORTCUT = "Ctrl+K"
+# Sends the editor selection to the chat as an @ mention (issue #4). Ctrl+L,
+# the reporter's key, is Spyder's "go to line" and Ctrl+Shift+L its "switch
+# to history log"; Ctrl+Alt+L locks the screen on KDE. Ctrl+Shift+M ("mention")
+# is free in Spyder 6.1 and on GNOME and KDE by default.
+DEFAULT_SEND_SELECTION_SHORTCUT = "Ctrl+Shift+M"
 DEFAULT_COMPLETION_ACCEPT_WORD_SHORTCUT = "Alt+Right"
 DEFAULT_COMPLETION_ACCEPT_LINE_SHORTCUT = "Alt+Shift+Right"
 
@@ -164,6 +169,7 @@ ASSISTANT_CONF_DEFAULTS = {
     "completion_manual_only": False,
     "completion_shortcut": DEFAULT_COMPLETION_SHORTCUT,
     "inline_prompt_shortcut": DEFAULT_INLINE_PROMPT_SHORTCUT,
+    "send_selection_shortcut": DEFAULT_SEND_SELECTION_SHORTCUT,
     "completion_accept_word_shortcut": DEFAULT_COMPLETION_ACCEPT_WORD_SHORTCUT,
     "completion_accept_line_shortcut": DEFAULT_COMPLETION_ACCEPT_LINE_SHORTCUT,
     "chat_system_prompt": DEFAULT_CHAT_SYSTEM_PROMPT,
@@ -387,6 +393,7 @@ class AssistantSettings:
     completion_manual_only: bool = False
     completion_shortcut: str = DEFAULT_COMPLETION_SHORTCUT
     inline_prompt_shortcut: str = DEFAULT_INLINE_PROMPT_SHORTCUT
+    send_selection_shortcut: str = DEFAULT_SEND_SELECTION_SHORTCUT
     completion_accept_word_shortcut: str = DEFAULT_COMPLETION_ACCEPT_WORD_SHORTCUT
     completion_accept_line_shortcut: str = DEFAULT_COMPLETION_ACCEPT_LINE_SHORTCUT
     chat_system_prompt: str = DEFAULT_CHAT_SYSTEM_PROMPT
@@ -558,6 +565,11 @@ class AssistantSettings:
             inline_prompt_shortcut=_normalize_string(
                 values.get("inline_prompt_shortcut", DEFAULT_INLINE_PROMPT_SHORTCUT),
                 DEFAULT_INLINE_PROMPT_SHORTCUT,
+                default_on_blank=True,
+            ).strip(),
+            send_selection_shortcut=_normalize_string(
+                values.get("send_selection_shortcut", DEFAULT_SEND_SELECTION_SHORTCUT),
+                DEFAULT_SEND_SELECTION_SHORTCUT,
                 default_on_blank=True,
             ).strip(),
             completion_accept_word_shortcut=_normalize_string(

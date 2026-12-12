@@ -402,6 +402,12 @@ class AssistantSettingsDialog(QDialog):
         shortcuts_form.addRow("Accept next word", self.accept_word_shortcut_edit)
         shortcuts_form.addRow("Accept next line", self.accept_line_shortcut_edit)
         shortcuts_form.addRow("Inline prompt", self.inline_prompt_shortcut_edit)
+        self.send_selection_shortcut_edit = QLineEdit(shortcuts_group)
+        self.send_selection_shortcut_edit.setToolTip(
+            "Puts the selected lines (or the current line) into the chat input "
+            "as an @ mention; their text goes to the model when you send."
+        )
+        shortcuts_form.addRow("Send selection to chat", self.send_selection_shortcut_edit)
         # The note sits inside the group so it stays attached to the three
         # shortcut rows it qualifies, wherever the group is composed.
         shortcuts_note = QLabel(
@@ -1089,6 +1095,7 @@ class AssistantSettingsDialog(QDialog):
         self.debounce_spin.setValue(settings["debounce_ms"])
         self.completion_shortcut_edit.setText(settings["completion_shortcut"])
         self.inline_prompt_shortcut_edit.setText(settings["inline_prompt_shortcut"])
+        self.send_selection_shortcut_edit.setText(settings["send_selection_shortcut"])
         self.accept_word_shortcut_edit.setText(
             settings["completion_accept_word_shortcut"]
         )
@@ -1260,6 +1267,7 @@ class AssistantSettingsDialog(QDialog):
             "debounce_ms": int(self.debounce_spin.value()),
             "completion_shortcut": self.completion_shortcut_edit.text().strip(),
             "inline_prompt_shortcut": self.inline_prompt_shortcut_edit.text().strip(),
+            "send_selection_shortcut": self.send_selection_shortcut_edit.text().strip(),
             "completion_accept_word_shortcut": self.accept_word_shortcut_edit.text().strip(),
             "completion_accept_line_shortcut": self.accept_line_shortcut_edit.text().strip(),
             "chat_system_prompt": self.system_prompt_edit.toPlainText(),

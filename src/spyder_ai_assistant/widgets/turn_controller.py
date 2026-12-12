@@ -11,6 +11,7 @@ from spyder_ai_assistant.utils.runtime_bridge import (
     format_runtime_observation,
     parse_runtime_request,
 )
+from spyder_ai_assistant.utils.mentions import format_attachments_for_model
 from spyder_ai_assistant.utils.project_edits import describe_edit_notice
 from spyder_ai_assistant.utils.tool_protocol import (
     describe_tool_activity,
@@ -41,6 +42,13 @@ class ChatTurnState:
     # What this turn showed in the transcript about proposed edits, kept so
     # the reply it ends with can be saved with them and restored.
     notices: list = field(default_factory=list)
+
+
+def request_content(message):
+    """A message's content as the model receives it, attachments included."""
+    if message.get("attachments"):
+        return f"{message['content']}\n\n{format_attachments_for_model(message['attachments'])}"
+    return message["content"]
 
 
 class TurnController:
@@ -136,9 +144,11 @@ class TurnController:
 
         Each message goes out as role and content only: the notices a reply
         carries are for the person, and some providers refuse unknown keys.
+        A user message's attachments (the files its @ mentions named) are
+        added to its content here, for the model only.
         """
         return [{"role": "system", "content": system_prompt}] + [
-            {"role": message["role"], "content": message["content"]}
+            {"role": message["role"], "content": request_content(message)}
             for message in session.messages or []
         ]
 

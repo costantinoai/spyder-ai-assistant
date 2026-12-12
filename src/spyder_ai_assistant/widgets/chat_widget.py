@@ -101,6 +101,11 @@ from spyder_ai_assistant.utils.ui_stylesheet import (
 )
 from spyder_ai_assistant.utils.ui_tokens import build_tokens
 from spyder_ai_assistant.widgets.message_bubble import MessageList
+from spyder_ai_assistant.utils.mentions import (
+    describe_attachments,
+    find_mentions,
+    read_mentions,
+)
 from spyder_ai_assistant.utils.chat_workflows import (
     DEBUG_ACTION_LABELS,
     build_debug_prompt,
@@ -190,6 +195,10 @@ class ChatWidget(PluginMainWidget):
         # Requests sent for someone else through this pane's worker; their
         # results are handed on by id and never reach the transcript.
         self._detached_request_ids = set()
+        # Where @ mentions are read from and what the "@" list offers; the
+        # plugin sets both (set_mention_sources). Until then: nothing.
+        self._mention_root_provider = lambda: ""
+        self._mention_entries_provider = lambda: []
 
         # Callable that returns editor context dict (set by plugin).
         # When set, _send_message() enriches the system prompt with
@@ -581,6 +590,7 @@ class ChatWidget(PluginMainWidget):
             self.chat_input,
             self,
             skills_provider=lambda: self.available_skills,
+            mention_provider=lambda: self._mention_entries_provider(),
             parent=self,
         )
 
@@ -2214,8 +2224,12 @@ class ChatWidget(PluginMainWidget):
         # sending is almost always type again, and clicking Send moved
         # focus to the button.
         self.chat_input.setFocus()
+        message = {"role": "user", "content": prompt_text}
+        notice = self._attach_mentions(message)
         session.display.append_user_message(prompt_text)
-        session.messages.append({"role": "user", "content": prompt_text})
+        if notice:
+            session.display.append_info(notice)
+        session.messages.append(message)
         session.touch()
         self._refresh_session_title(session)
         self._notify_session_state_changed("user-message")
@@ -2223,6 +2237,43 @@ class ChatWidget(PluginMainWidget):
             session,
             self._build_request_messages(session),
         )
+
+    def set_mention_sources(self, root_provider, entries_provider):
+        """Where @ mentions are read from, and what the "@" list offers.
+
+        ``root_provider`` returns the folder mentioned paths are relative to
+        (the read tools' root); ``entries_provider`` returns the popup rows
+        (``mentions.build_mention_entries``). Both are called when needed, so
+        they follow the project and the open files.
+        """
+        self._mention_root_provider = root_provider
+        self._mention_entries_provider = entries_provider
+
+    def insert_mention(self, token):
+        """Put ``token`` (an @ mention) into the chat input and focus it."""
+        cursor = self.chat_input.textCursor()
+        before = self.chat_input.toPlainText()[: cursor.position()]
+        spacer = "" if not before or before.endswith((" ", "\n")) else " "
+        cursor.insertText(f"{spacer}{token} ")
+        self.chat_input.setTextCursor(cursor)
+        self.chat_input.setFocus()
+
+    def _attach_mentions(self, message):
+        """Read the files a user message mentions and attach them to it.
+
+        Returns the notice shown under the message, or "" when it mentions
+        nothing. The text is read once, now, so the model gets the same text
+        in later turns and after a restore.
+        """
+        mentions = find_mentions(message["content"])
+        if not mentions:
+            return ""
+        message["attachments"] = read_mentions(self._mention_root_provider(), mentions)
+        logger.info(
+            "Attached %d mentioned file(s) to the message",
+            sum(1 for item in message["attachments"] if not item["error"]),
+        )
+        return describe_attachments(message["attachments"])
 
     def _dispatch_messages(self, session, request_messages, tool_calls=0):
         """Start one assistant turn for a session using prepared messages."""

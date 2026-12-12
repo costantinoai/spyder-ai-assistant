@@ -79,7 +79,8 @@ Controls inference parameters. The chat rows are on the **Chat** tab
 
 Keyboard shortcuts for completion interactions and the inline prompt, on the
 **Completions** tab. `Ctrl+K` was chosen because Spyder already binds `Ctrl+I`
-(the key VS Code uses) to "inspect current object".
+(the key VS Code uses) to "inspect current object"; `Ctrl+Shift+M` because
+`Ctrl+L` is "go to line" and `Ctrl+Shift+L` "switch to history log".
 
 | Setting | Config Key | Default |
 |---------|-----------|---------|
@@ -87,6 +88,7 @@ Keyboard shortcuts for completion interactions and the inline prompt, on the
 | Accept next word | `completion_accept_word_shortcut` | `Alt+Right` |
 | Accept next line | `completion_accept_line_shortcut` | `Alt+Shift+Right` |
 | Inline prompt | `inline_prompt_shortcut` | `Ctrl+K` |
+| Send selection to chat | `send_selection_shortcut` | `Ctrl+Shift+M` |
 
 Shortcut changes take effect after restarting Spyder.
 

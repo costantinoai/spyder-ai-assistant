@@ -295,6 +295,25 @@ code block, a failed request, or code that changed while waiting is said in
 the box, with the instruction kept. Esc cancels a running request (only that
 one; a chat answer streaming meanwhile goes on) or closes the box.
 
+## @ file mentions and sending the selection
+
+Typing `@` at the start of the chat box or after a space opens a list of files:
+the open editor files first, then the project's (a short-bounded walk with the
+read tools' rules, so `.git`, environments and build folders are skipped). The
+list filters as you type; Enter or Tab writes `@path`. `user@host` does not open
+it, and punctuation after a mention is not part of the path.
+
+On send, each `@path` or `@path:12-30` (a line range) is read with the read
+tool's own reader: inside the project root, a file, within the size limit, not
+binary, at most 20,000 characters, at most 8 files. The message keeps the text
+as typed; the files are stored on it, saved with the session, and added to it in
+the request to the model. A notice under the message says what was attached and
+what was not, and why; it is drawn again when the session is restored.
+
+`Ctrl+Shift+M` in the editor (setting `send_selection_shortcut`) puts
+`@file.py:start-end` for the selection, or the current line, into the chat box
+and shows the pane. A file outside the project cannot be mentioned.
+
 ## Proposed file edits
 
 When asked for a change, the chat model can propose an edit to a project file
