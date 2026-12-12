@@ -15,6 +15,7 @@ from __future__ import annotations
 from qtpy.QtCore import Qt
 
 from spyder_ai_assistant.utils.provider_profiles import (
+    PROVIDER_KIND_CLI,
     PROVIDER_KIND_OPENAI_COMPATIBLE,
 )
 
@@ -110,7 +111,12 @@ def find_model_index(combo, name="", provider_kind="", profile_id="", previous=N
     Priority: the previously selected payload (identity across a refresh),
     then an exact name + provider kind (+ profile for compatible endpoints),
     then any model of the preferred compatible profile, then the name on any
-    provider, then the first row.
+    provider, then the first row that is not an agent.
+
+    Claude Code and Codex send the conversation to a cloud service on the
+    person's plan, so they are chosen only by name: when the stored model is
+    gone, the fallback is a local or configured model, and with only agents
+    listed nothing is chosen (-1) until the person picks one.
     """
     if isinstance(previous, dict):
         for index, payload in _combo_payloads(combo):
@@ -145,15 +151,27 @@ def find_model_index(combo, name="", provider_kind="", profile_id="", previous=N
             if payload.get("name") == name:
                 return index
 
+    rows = list(_combo_payloads(combo))
+    for index, payload in rows:
+        if payload.get("provider_kind") != PROVIDER_KIND_CLI:
+            return index
+    if rows:
+        return -1
+    # Only the "no models" placeholder row, or nothing at all.
     return 0 if combo.count() > 0 else -1
 
 
 def select_model(combo, name="", provider_kind="", profile_id="", previous=None):
     """Select the best matching row (see ``find_model_index``); return it."""
     index = find_model_index(
-        combo, name=name, provider_kind=provider_kind,
-        profile_id=profile_id, previous=previous,
+        combo,
+        name=name,
+        provider_kind=provider_kind,
+        profile_id=profile_id,
+        previous=previous,
     )
-    if index >= 0:
+    # -1 with rows present clears the selection, so a combo that Qt filled
+    # with an agent at row 0 does not keep it.
+    if index >= 0 or combo.count() > 0:
         combo.setCurrentIndex(index)
     return index

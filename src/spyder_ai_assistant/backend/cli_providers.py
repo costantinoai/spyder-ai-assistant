@@ -35,10 +35,10 @@ from spyder_ai_assistant.backend.provider_base import (
     BaseChatProvider,
     ChatProviderModel,
 )
+from spyder_ai_assistant.utils.provider_profiles import PROVIDER_KIND_CLI
 
 logger = logging.getLogger(__name__)
 
-PROVIDER_KIND_CLI = "cli"
 # How much of a failing command's error output is shown.
 STDERR_TAIL_CHARS = 600
 

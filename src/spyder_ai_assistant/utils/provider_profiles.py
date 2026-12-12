@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 PROVIDER_KIND_OLLAMA = "ollama"
 PROVIDER_KIND_OPENAI_COMPATIBLE = "openai_compatible"
+# Claude Code and Codex: answer-only agents run through their own command.
+PROVIDER_KIND_CLI = "cli"
 DEFAULT_COMPATIBLE_PROFILE_LABEL = "Compatible endpoint"
 
 
