@@ -884,10 +884,14 @@ class AIChatPlugin(SpyderDockablePlugin):
                         "tool": TOOL_SKILL_RUN_SCRIPT,
                         "source": "skill",
                         "root": resolved["root"],
-                        "payload": {"declined": True},
+                        # The refusal travels in the payload, which the
+                        # observation formatter prints for the model.
+                        "payload": {
+                            "declined": True,
+                            "outcome": build_script_refusal(resolved),
+                        },
                         "query_note": "declined by the user",
                         "error": "",
-                        "observation": build_script_refusal(resolved),
                     }
                 )
                 return
