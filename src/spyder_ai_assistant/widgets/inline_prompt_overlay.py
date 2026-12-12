@@ -10,6 +10,7 @@ focus goes back to the editor.
 from __future__ import annotations
 
 from qtpy.QtCore import QEvent, Qt, Signal
+from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -119,14 +120,18 @@ class InlinePromptOverlay(QFrame):
         self.adjustSize()
         # cursorRect is in viewport coordinates; the overlay is a child of
         # the editor, whose viewport sits inside its frame and margins.
-        if position is None:
-            rect = self._editor.cursorRect()
-        else:
-            anchor = self._editor.textCursor()
+        anchor = self._editor.textCursor()
+        if position is not None:
             anchor.setPosition(position)
-            rect = self._editor.cursorRect(anchor)
+        rect = self._editor.cursorRect(anchor)
+        # Left edge at the start of that line, so the box lines up with the
+        # code rather than with wherever the line happens to end.
+        anchor.movePosition(QTextCursor.StartOfBlock)
+        line_start = self._editor.cursorRect(anchor)
         viewport = self._editor.viewport().geometry()
-        x = min(viewport.x() + rect.left(), self._editor.width() - width - _MARGIN)
+        x = min(
+            viewport.x() + line_start.left(), self._editor.width() - width - _MARGIN
+        )
         y = viewport.y() + rect.bottom() + _MARGIN
         if y + self.height() > self._editor.height():
             # No room below the line: open above it instead.
