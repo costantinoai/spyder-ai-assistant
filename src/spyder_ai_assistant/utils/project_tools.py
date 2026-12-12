@@ -114,6 +114,65 @@ class PreparedToolRequest:
     result: Optional[dict] = None
 
 
+def looks_binary(path):
+    """Whether a file looks binary: a NUL byte in its first few kilobytes."""
+    with open(path, "rb") as handle:
+        chunk = handle.read(_BINARY_SNIFF_BYTES)
+    return b"\x00" in chunk
+
+
+def read_project_file(root, args):
+    """Return the text of one project file (optionally a line range).
+
+    The read tool's handler, and the one reader of project text: @ mentions
+    in the chat use it too, so a mentioned file passes the same checks (inside
+    the root, a file, within the size limit, not binary). ``args`` holds
+    ``path`` and optionally ``start_line``, ``end_line``, ``max_chars``.
+    Raises ``ValueError`` with the reason when the file cannot be read.
+    """
+    relative = str(args.get("path", "") or "").strip()
+    if not relative:
+        raise ValueError(f"{TOOL_PROJECT_READ_FILE} needs a 'path' argument.")
+    absolute = resolve_project_path(root, relative)
+    if not os.path.isfile(absolute):
+        raise ValueError(f"File not found in project: {relative}")
+    size = os.path.getsize(absolute)
+    if size > MAX_FILE_BYTES:
+        raise ValueError(
+            f"{relative} is {size} bytes; files over {MAX_FILE_BYTES} bytes "
+            "are not read."
+        )
+    if looks_binary(absolute):
+        raise ValueError(f"{relative} looks like a binary file.")
+    with open(absolute, "rb") as handle:
+        data = handle.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError(f"{relative} exceeds {MAX_FILE_BYTES} bytes; it is not read.")
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    total_lines = len(lines)
+    start = bounded_int(args.get("start_line"), 1, 1, max(total_lines, 1))
+    end = bounded_int(args.get("end_line"), total_lines, 1, max(total_lines, 1))
+    if end < start:
+        raise ValueError("end_line must not be smaller than start_line.")
+    selected = lines[start - 1:end]
+    text = "\n".join(selected)
+    max_chars = bounded_int(args.get("max_chars"), MAX_READ_CHARS, 1, MAX_READ_CHARS)
+    truncated = len(text) > max_chars
+    if truncated:
+        text = text[:max_chars]
+    note = f"lines {start}-{min(end, total_lines)} of {total_lines}"
+    if truncated:
+        note += f", truncated to {max_chars} chars"
+    return {
+        "path": os.path.relpath(absolute, root),
+        "start_line": start,
+        "end_line": min(end, total_lines),
+        "total_lines": total_lines,
+        "truncated": truncated,
+        "content": text,
+    }, note
+
+
 class ProjectToolsService:
     """Read-only project file and git tools scoped to the project root."""
 
@@ -149,7 +208,7 @@ class ProjectToolsService:
         """
         return {
             TOOL_PROJECT_LIST_FILES: self._list_files,
-            TOOL_PROJECT_READ_FILE: self._read_file,
+            TOOL_PROJECT_READ_FILE: read_project_file,
             TOOL_PROJECT_SEARCH: self._search,
             TOOL_GIT_STATUS: self._git_status,
             TOOL_GIT_DIFF: self._git_diff,
@@ -270,12 +329,6 @@ class ProjectToolsService:
     def _is_skipped_dir(name):
         return name in SKIP_DIRS or name.startswith(".")
 
-    @staticmethod
-    def _looks_binary(path):
-        with open(path, "rb") as handle:
-            chunk = handle.read(_BINARY_SNIFF_BYTES)
-        return b"\x00" in chunk
-
     def _walk(self, root, start, budget=None):
         """Yield (relative_path, absolute_path) for files under ``start``."""
         yield from walk_project_files(root, start, budget or WalkBudget())
@@ -302,50 +355,6 @@ class ProjectToolsService:
         truncated = truncated or bool(budget.reason)
         note = f"{len(files)} file(s)" + (" (truncated)" if truncated else "")
         return {"files": files, "truncated": truncated}, note
-
-    def _read_file(self, root, args):
-        """Return the text of one project file (optionally a line range)."""
-        relative = str(args.get("path", "") or "").strip()
-        if not relative:
-            raise ValueError(f"{TOOL_PROJECT_READ_FILE} needs a 'path' argument.")
-        absolute = self._resolve_path(root, relative)
-        if not os.path.isfile(absolute):
-            raise ValueError(f"File not found in project: {relative}")
-        size = os.path.getsize(absolute)
-        if size > MAX_FILE_BYTES:
-            raise ValueError(
-                f"{relative} is {size} bytes; files over {MAX_FILE_BYTES} bytes "
-                "are not read."
-            )
-        if self._looks_binary(absolute):
-            raise ValueError(f"{relative} looks like a binary file.")
-        with open(absolute, "rb") as handle:
-            data = handle.read(MAX_FILE_BYTES + 1)
-        if len(data) > MAX_FILE_BYTES:
-            raise ValueError(f"{relative} exceeds {MAX_FILE_BYTES} bytes; it is not read.")
-        lines = data.decode("utf-8", errors="replace").splitlines()
-        total_lines = len(lines)
-        start = bounded_int(args.get("start_line"), 1, 1, max(total_lines, 1))
-        end = bounded_int(args.get("end_line"), total_lines, 1, max(total_lines, 1))
-        if end < start:
-            raise ValueError("end_line must not be smaller than start_line.")
-        selected = lines[start - 1:end]
-        text = "\n".join(selected)
-        max_chars = bounded_int(args.get("max_chars"), MAX_READ_CHARS, 1, MAX_READ_CHARS)
-        truncated = len(text) > max_chars
-        if truncated:
-            text = text[:max_chars]
-        note = f"lines {start}-{min(end, total_lines)} of {total_lines}"
-        if truncated:
-            note += f", truncated to {max_chars} chars"
-        return {
-            "path": os.path.relpath(absolute, root),
-            "start_line": start,
-            "end_line": min(end, total_lines),
-            "total_lines": total_lines,
-            "truncated": truncated,
-            "content": text,
-        }, note
 
     def _search(self, root, args):
         """Search in a process so regex and I/O can be stopped independently."""
