@@ -156,10 +156,8 @@ class ChatWorker(QObject):
             self._ensure_registry()
             chunks = []
             for chunk_data in self._registry.chat_stream(
-                    provider_id,
-                    model,
-                    messages,
-                    options):
+                provider_id, model, messages, options
+            ):
                 # Stop at once when the person aborted the answer.
                 with QMutexLocker(self._mutex):
                     if self._abort:
@@ -189,8 +187,7 @@ class ChatWorker(QObject):
         except Exception as error:  # pragma: no cover - threaded guard
             self._report_stream_failure(error, provider_id, model, request_id)
 
-    def _emit_final_response(self, chunks, chunk_data, provider_id, model,
-                             request_id):
+    def _emit_final_response(self, chunks, chunk_data, provider_id, model, request_id):
         """Emit the full answer with the usage counts of its last chunk.
 
         Parameters
@@ -207,12 +204,8 @@ class ChatWorker(QObject):
         # Missing or empty counts become 0 so the UI can always do arithmetic.
         metrics = {
             "eval_count": int(chunk_data.get("eval_count", 0) or 0),
-            "eval_duration": int(
-                chunk_data.get("eval_duration", 0) or 0
-            ),
-            "prompt_eval_count": int(
-                chunk_data.get("prompt_eval_count", 0) or 0
-            ),
+            "eval_duration": int(chunk_data.get("eval_duration", 0) or 0),
+            "prompt_eval_count": int(chunk_data.get("prompt_eval_count", 0) or 0),
         }
         logger.info(
             "Chat worker completed response from %s/%s (%d chars)",
@@ -240,7 +233,8 @@ class ChatWorker(QObject):
         )
         # No usage counts are known, so they are all reported as 0.
         self._emit_chat_result(
-            "response_ready", request_id,
+            "response_ready",
+            request_id,
             full_response,
             {
                 "eval_count": 0,
@@ -271,8 +265,9 @@ class ChatWorker(QObject):
             error,
         )
         self._emit_chat_result(
-            "error_occurred", request_id,
-            self._format_error(error, provider_id, model=model)
+            "error_occurred",
+            request_id,
+            self._format_error(error, provider_id, model=model),
         )
 
     def list_models(self):
@@ -445,4 +440,3 @@ class ChatWorker(QObject):
         if self._registry is None:
             return {}
         return self._registry.describe_provider(provider_id)
-

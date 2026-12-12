@@ -35,7 +35,6 @@ from qtpy.QtWidgets import QApplication
 from spyder_ai_assistant.utils.assistant_settings import ASSISTANT_CONF_DEFAULTS
 from spyder_ai_assistant.utils.transcript import ROLE_USER, resolve_appearance
 
-
 # --- Typography --------------------------------------------------------------
 # Ordered by preference. Clarity at small sizes on a dark ground wants a large
 # x-height and open apertures, which is why Inter leads; the rest are ordinary
@@ -101,6 +100,7 @@ def resolve_font(candidates=UI_FONT_CANDIDATES, fallback="sans-serif"):
 # --- Contrast ----------------------------------------------------------------
 def relative_luminance(color):
     """WCAG relative luminance for a QColor."""
+
     def channel(value):
         """Linearise one 0-255 sRGB channel, as the WCAG formula defines.
 
@@ -157,10 +157,9 @@ def composite(color, background):
     behind = QColor(background)
     front = [int(match.group(index)) for index in (1, 2, 3)]
     back = [behind.red(), behind.green(), behind.blue()]
-    return QColor(*[
-        round(over * alpha + under * (1 - alpha))
-        for over, under in zip(front, back)
-    ])
+    return QColor(
+        *[round(over * alpha + under * (1 - alpha)) for over, under in zip(front, back)]
+    )
 
 
 def readable_on(color, background, minimum=TEXT_CONTRAST_MIN):
@@ -227,14 +226,12 @@ class Surface:
         """QSS gradient string for this surface."""
         # Top-to-bottom gradient, or a diagonal one when not vertical.
         coords = "x1:0,y1:0,x2:0,y2:1" if vertical else "x1:0,y1:0,x2:1,y2:1"
-        return (
-            f"qlineargradient({coords},"
-            f"stop:0 {self.top}, stop:1 {self.bottom})"
-        )
+        return f"qlineargradient({coords}," f"stop:0 {self.top}, stop:1 {self.bottom})"
 
 
-def solve_surface(behind, is_dark, target=SURFACE_TARGET_RATIO, spread=None,
-                  lighter=None):
+def solve_surface(
+    behind, is_dark, target=SURFACE_TARGET_RATIO, spread=None, lighter=None
+):
     """Build a surface that provably separates from the colour behind it.
 
     Walks lightness away from `behind` (up on dark grounds, down on light ones),
@@ -377,12 +374,20 @@ def ghost_palette(tokens):
     # Dark editors get light, muted text on a dark wash; light editors the
     # reverse. Both keep a translucent background.
     if tokens.is_dark:
-        foreground = QColor.fromHsl(hue, int(saturation * 0.55), min(235, lightness + 40))
-        background = QColor.fromHsl(hue, int(saturation * 0.60), max(38, lightness - 62))
+        foreground = QColor.fromHsl(
+            hue, int(saturation * 0.55), min(235, lightness + 40)
+        )
+        background = QColor.fromHsl(
+            hue, int(saturation * 0.60), max(38, lightness - 62)
+        )
         background.setAlpha(150)
     else:
-        foreground = QColor.fromHsl(hue, int(saturation * 0.70), max(60, lightness - 55))
-        background = QColor.fromHsl(hue, int(saturation * 0.45), min(232, lightness + 78))
+        foreground = QColor.fromHsl(
+            hue, int(saturation * 0.70), max(60, lightness - 55)
+        )
+        background = QColor.fromHsl(
+            hue, int(saturation * 0.45), min(232, lightness + 78)
+        )
         background.setAlpha(130)
     # The dotted underline uses the text colour.
     underline = QColor(foreground)
@@ -475,7 +480,9 @@ def transcript_theme(tokens, overrides=None, role=None):
     overrides = overrides or {}
     surface = tokens.user if role == ROLE_USER else tokens.assistant
     # The code card always recedes from the assistant bubble.
-    card = solve_surface(tokens.assistant.mid, tokens.is_dark, target=1.35, lighter=False)
+    card = solve_surface(
+        tokens.assistant.mid, tokens.is_dark, target=1.35, lighter=False
+    )
     # Inline code is accent text on an accent-tinted chip, so its text is
     # measured against the chip as it shows over the bubble.
     chip = overrides.get("inline_code_bg", tint(tokens.accent, 0.18))

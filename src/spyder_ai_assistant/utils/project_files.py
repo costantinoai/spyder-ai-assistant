@@ -13,9 +13,24 @@ import time
 # Folders that hold version control, environments, caches, build output and
 # editor settings: never listed, searched or edited.
 SKIP_DIRS = {
-    ".git", ".hg", ".svn", "__pycache__", ".mypy_cache", ".pytest_cache",
-    "node_modules", ".tox", ".venv", "venv", "env", ".env", ".eggs",
-    "dist", "build", ".spyproject", ".idea", ".vscode",
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    "node_modules",
+    ".tox",
+    ".venv",
+    "venv",
+    "env",
+    ".env",
+    ".eggs",
+    "dist",
+    "build",
+    ".spyproject",
+    ".idea",
+    ".vscode",
 }
 # Limits of one directory walk: entries visited, folder depth and seconds.
 MAX_WALK_ENTRIES = 20_000
@@ -52,7 +67,9 @@ def resolve_project_path(root, relative):
     # compared case-normalized for Windows. Paths on different drives have no
     # common path and raise, which also means "outside".
     try:
-        contained = os.path.normcase(os.path.commonpath((root, resolved))) == os.path.normcase(root)
+        contained = os.path.normcase(
+            os.path.commonpath((root, resolved))
+        ) == os.path.normcase(root)
     except ValueError:
         contained = False
     if not contained:

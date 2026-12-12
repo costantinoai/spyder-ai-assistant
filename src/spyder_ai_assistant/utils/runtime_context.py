@@ -102,14 +102,10 @@ DEFAULT_NAMESPACE_VIEW_SETTINGS = {
 # The first line of a standard Python traceback.
 TRACEBACK_START_RE = re.compile(r"^\s*Traceback \(most recent call last\):")
 # A traceback frame in a file: captures path, line number and function.
-TRACEBACK_FILE_FRAME_RE = re.compile(
-    r'^\s*File "(.+)", line (\d+), in (.+)$'
-)
+TRACEBACK_FILE_FRAME_RE = re.compile(r'^\s*File "(.+)", line (\d+), in (.+)$')
 # An IPython frame in an input cell: captures cell number, line and the
 # optional function name.
-TRACEBACK_CELL_FRAME_RE = re.compile(
-    r"^\s*Cell In\[(\d+)\], line (\d+)(?:, in (.+))?$"
-)
+TRACEBACK_CELL_FRAME_RE = re.compile(r"^\s*Cell In\[(\d+)\], line (\d+)(?:, in (.+))?$")
 # An IPython or plain Python prompt line; prompts delimit one command's output.
 PROMPT_LINE_RE = re.compile(r"^\s*(?:In \[\d+\]:|Out\[\d+\]:|>>>|\.\.\.:)")
 # The final "SomeError: message" line of a traceback, or a bare exception name.
@@ -128,7 +124,13 @@ ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 # Python type names whose namespace preview already is the full value.
 SCALAR_PYTHON_TYPES = {
-    "int", "float", "complex", "bool", "str", "bytes", "NoneType",
+    "int",
+    "float",
+    "complex",
+    "bool",
+    "str",
+    "bytes",
+    "NoneType",
 }
 # The snapshot keys callers may see. Snapshots also hold private keys (the
 # shellwidget object, raw kernel state) that must never leave this module.
@@ -253,10 +255,7 @@ def clone_runtime_context(runtime_context):
         return make_empty_runtime_context()
 
     # Keep only the public keys: the private ones hold live Qt objects.
-    public_snapshot = {
-        key: runtime_context.get(key)
-        for key in PUBLIC_RUNTIME_KEYS
-    }
+    public_snapshot = {key: runtime_context.get(key) for key in PUBLIC_RUNTIME_KEYS}
     return copy.deepcopy(public_snapshot)
 
 
@@ -304,7 +303,9 @@ def build_runtime_context_blocks(runtime_context):
         # Too little room left to show anything useful: say that the rest
         # was omitted and stop.
         if remaining <= 80:
-            sections.append("[Runtime Context]\n... (additional runtime context omitted)")
+            sections.append(
+                "[Runtime Context]\n... (additional runtime context omitted)"
+            )
             break
 
         # Otherwise clip this section to the remaining room and stop.
@@ -455,9 +456,7 @@ class RuntimeContextService(QObject):
         self._variable_explorer_plugin = variable_explorer_plugin
         # Log which settings source is now in effect.
         if variable_explorer_plugin is None:
-            logger.info(
-                "Runtime context service using default namespace view settings"
-            )
+            logger.info("Runtime context service using default namespace view settings")
         else:
             logger.info(
                 "Runtime context service using Variable Explorer namespace settings"
@@ -573,9 +572,7 @@ class RuntimeContextService(QObject):
         # No console can answer: return the same result envelope, marked
         # unavailable.
         if shellwidget is None:
-            result = self._build_no_console_result(
-                tool, args, shell_note, shell_error
-            )
+            result = self._build_no_console_result(tool, args, shell_note, shell_error)
             self._log_request_result(result)
             return result
 
@@ -614,9 +611,7 @@ class RuntimeContextService(QObject):
             "status": "unavailable",
             "status_detail": detail,
             "active_shell_id": self._current_shell_id or "",
-            "active_shell_label": self._label_for_shell_id(
-                self._current_shell_id
-            ),
+            "active_shell_label": self._label_for_shell_id(self._current_shell_id),
             "target_shell_id": target_shell_id,
             "target_shell_label": self._label_for_shell_id(target_shell_id),
         }
@@ -871,7 +866,9 @@ class RuntimeContextService(QObject):
         except Exception:
             pass
         try:
-            shellwidget.sig_kernel_state_arrived.disconnect(self._on_kernel_state_arrived)
+            shellwidget.sig_kernel_state_arrived.disconnect(
+                self._on_kernel_state_arrived
+            )
         except Exception:
             pass
 
@@ -917,7 +914,9 @@ class RuntimeContextService(QObject):
             Send the settings even when they did not change.
         """
         # Only a ready kernel can receive configuration.
-        if shellwidget is None or not getattr(shellwidget, "spyder_kernel_ready", False):
+        if shellwidget is None or not getattr(
+            shellwidget, "spyder_kernel_ready", False
+        ):
             return
 
         # Skip the kernel call when this console already has these settings.
@@ -1025,7 +1024,11 @@ class RuntimeContextService(QObject):
         # slots empty.
         if snapshot is None:
             snapshot = make_empty_runtime_context(
-                status="ready" if getattr(shellwidget, "spyder_kernel_ready", False) else "starting",
+                status=(
+                    "ready"
+                    if getattr(shellwidget, "spyder_kernel_ready", False)
+                    else "starting"
+                ),
                 detail="",
             )
             snapshot["shell_id"] = shell_id
@@ -1089,9 +1092,7 @@ class RuntimeContextService(QObject):
             )
         elif not getattr(shellwidget, "spyder_kernel_ready", False):
             runtime_context["status"] = "starting"
-            runtime_context["status_detail"] = (
-                "The current kernel is not ready yet."
-            )
+            runtime_context["status_detail"] = "The current kernel is not ready yet."
         elif runtime_context["status"] != "errored":
             runtime_context["status"] = "ready"
 
@@ -1107,9 +1108,7 @@ class RuntimeContextService(QObject):
         """
         current_shell = shellwidget or self._resolve_effective_shellwidget()
 
-        self.sig_current_context_changed.emit(
-            self._build_public_context(current_shell)
-        )
+        self.sig_current_context_changed.emit(self._build_public_context(current_shell))
 
     def _emit_shell_targets_changed(self):
         """Emit the current shell-target options for UI consumers."""
@@ -1172,8 +1171,11 @@ class RuntimeContextService(QObject):
             snapshot = self._snapshots.get(requested_shell_id)
             shellwidget = snapshot.get("_shellwidget") if snapshot else None
             if shellwidget is None:
-                return None, make_empty_runtime_context(), "", (
-                    f"Requested shell id is not available: {requested_shell_id}"
+                return (
+                    None,
+                    make_empty_runtime_context(),
+                    "",
+                    (f"Requested shell id is not available: {requested_shell_id}"),
                 )
             self._track_shellwidget(shellwidget)
             self._refresh_console_snapshot(shellwidget, reason="request-target")
@@ -1187,8 +1189,11 @@ class RuntimeContextService(QObject):
         # Otherwise use the pinned or current console.
         shellwidget = self._resolve_effective_shellwidget()
         if shellwidget is None:
-            return None, make_empty_runtime_context(), "", (
-                "No active IPython console is available."
+            return (
+                None,
+                make_empty_runtime_context(),
+                "",
+                ("No active IPython console is available."),
             )
 
         self._track_shellwidget(shellwidget)
@@ -1264,7 +1269,9 @@ class RuntimeContextService(QObject):
         except Exception:
             return bool(getattr(shellwidget, "_executing", False))
 
-    def _build_result_base(self, tool, runtime_context, source, query_note="", error=""):
+    def _build_result_base(
+        self, tool, runtime_context, source, query_note="", error=""
+    ):
         """Return common result metadata for one runtime tool.
 
         Parameters
@@ -1446,7 +1453,9 @@ class RuntimeContextService(QObject):
         result["payload"] = {"console_output": console_output}
         return result
 
-    def _build_list_variables_result(self, tool, shellwidget, runtime_context, args, query_note):
+    def _build_list_variables_result(
+        self, tool, shellwidget, runtime_context, args, query_note
+    ):
         """Return summaries of the variables in the console's namespace.
 
         Parameters
@@ -1499,7 +1508,9 @@ class RuntimeContextService(QObject):
         }
         return result
 
-    def _build_inspect_variables_result(self, tool, shellwidget, runtime_context, names, query_note):
+    def _build_inspect_variables_result(
+        self, tool, shellwidget, runtime_context, names, query_note
+    ):
         """Return detailed summaries of the named variables.
 
         Parameters
@@ -1558,8 +1569,7 @@ class RuntimeContextService(QObject):
             runtime_context,
             source=source,
             query_note=" | ".join(
-                part for part in (namespace_note or query_note, budget_note)
-                if part
+                part for part in (namespace_note or query_note, budget_note) if part
             ),
             error=error,
         )
@@ -1618,9 +1628,7 @@ class RuntimeContextService(QObject):
 
         # Refuse code that is empty or too large, or a console that cannot
         # take it now.
-        refusal_source, refusal_error = self._execute_code_refusal(
-            shellwidget, code
-        )
+        refusal_source, refusal_error = self._execute_code_refusal(shellwidget, code)
         if refusal_error:
             result["ok"] = False
             result["source"] = refusal_source
@@ -1633,9 +1641,7 @@ class RuntimeContextService(QObject):
         except Exception as error:
             result["ok"] = False
             result["source"] = "unavailable"
-            result["error"] = (
-                f"Spyder failed to submit the code for execution: {error}"
-            )
+            result["error"] = f"Spyder failed to submit the code for execution: {error}"
             return result
 
         # Refresh the snapshot so the submission shows in the console text.
@@ -1682,8 +1688,7 @@ class RuntimeContextService(QObject):
         # A kernel that is still starting cannot run code yet.
         if not getattr(shellwidget, "spyder_kernel_ready", False):
             return "snapshot", (
-                "The target Spyder IPython console is not ready to execute "
-                "code yet."
+                "The target Spyder IPython console is not ready to execute " "code yet."
             )
 
         return "", ""
@@ -1788,7 +1793,9 @@ class RuntimeContextService(QObject):
                 "Runtime request %s using cached namespace because the kernel is busy",
                 tool,
             )
-            return "Using the last cached namespace snapshot because the kernel is busy."
+            return (
+                "Using the last cached namespace snapshot because the kernel is busy."
+            )
 
         # A kernel that is still starting cannot answer at all.
         if not getattr(shellwidget, "spyder_kernel_ready", False):
@@ -1833,7 +1840,9 @@ class RuntimeContextService(QObject):
         except Exception as error:
             logger.debug("Runtime properties query failed: %s", error)
             var_properties = cached_properties
-            properties_note = "Fresh namespace previews with cached variable properties."
+            properties_note = (
+                "Fresh namespace previews with cached variable properties."
+            )
         return var_properties, properties_note
 
     def _attach_live_values(self, shellwidget, variables):
@@ -1882,7 +1891,9 @@ class RuntimeContextService(QObject):
                     timeout=min(MAX_RUNTIME_REQUEST_TIMEOUT, remaining_time),
                 )
             except Exception as error:
-                logger.debug("Runtime inspect could not open a kernel client: %s", error)
+                logger.debug(
+                    "Runtime inspect could not open a kernel client: %s", error
+                )
                 skipped += 1
                 continue
             remaining_bytes -= size
@@ -1924,13 +1935,17 @@ class RuntimeContextService(QObject):
             return None
         try:
             import numpy as np
+
             # Parse the shape as a Python literal (never evaluated as code)
             # and require a tuple of at most 8 dimensions and a numeric
             # dtype (bool, signed, unsigned, float or complex).
             dimensions = ast.literal_eval(shape)
             dtype = np.dtype(variable.get("dtype") or "object")
-            if (not isinstance(dimensions, tuple) or len(dimensions) > 8
-                    or dtype.kind not in "biufc"):
+            if (
+                not isinstance(dimensions, tuple)
+                or len(dimensions) > 8
+                or dtype.kind not in "biufc"
+            ):
                 return None
             # Multiply the dimensions, stopping early once the element count
             # alone exceeds the budget.
@@ -2030,9 +2045,7 @@ class RuntimeContextService(QObject):
             snapshot = self._get_or_create_snapshot(shellwidget)
             label = self._label_for_client(client, fallback_index=index)
             snapshot["shell_label"] = label
-            records.append(
-                self._build_shell_record(snapshot, label)
-            )
+            records.append(self._build_shell_record(snapshot, label))
             seen.add(shell_id)
 
         # Tracked consoles Spyder did not list keep their last label, or get
@@ -2179,8 +2192,10 @@ class RuntimeContextService(QObject):
             result.get("ok", False),
             result.get("source", ""),
             result.get("shell_label", "") or result.get("shell_id", "<none>"),
-            result.get("active_shell_label", "") or result.get("active_shell_id", "<none>"),
-            result.get("target_shell_label", "") or result.get("target_shell_id", "<none>"),
+            result.get("active_shell_label", "")
+            or result.get("active_shell_id", "<none>"),
+            result.get("target_shell_label", "")
+            or result.get("target_shell_id", "<none>"),
             result.get("error", ""),
         )
 
@@ -2422,12 +2437,14 @@ def _extract_traceback_frames(lines):
         stripped = line.strip()
         file_match = TRACEBACK_FILE_FRAME_RE.match(stripped)
         if file_match:
-            frames.append({
-                "file": file_match.group(1),
-                "line": int(file_match.group(2)),
-                "function": file_match.group(3),
-                "code": _extract_traceback_code_line(lines, index),
-            })
+            frames.append(
+                {
+                    "file": file_match.group(1),
+                    "line": int(file_match.group(2)),
+                    "function": file_match.group(3),
+                    "code": _extract_traceback_code_line(lines, index),
+                }
+            )
             continue
 
         # An input cell has no file path, so it is named after the cell.
@@ -2435,12 +2452,14 @@ def _extract_traceback_frames(lines):
         if cell_match:
             cell_number = cell_match.group(1)
             function = cell_match.group(3) or f"In[{cell_number}]"
-            frames.append({
-                "file": f"Cell In[{cell_number}]",
-                "line": int(cell_match.group(2)),
-                "function": function,
-                "code": _extract_traceback_code_line(lines, index),
-            })
+            frames.append(
+                {
+                    "file": f"Cell In[{cell_number}]",
+                    "line": int(cell_match.group(2)),
+                    "function": function,
+                    "code": _extract_traceback_code_line(lines, index),
+                }
+            )
     return frames
 
 
@@ -2578,9 +2597,7 @@ def _summarize_dataframe_value(value, fallback_type):
         "dtypes": _clip_preview(
             ", ".join(f"{name}:{dtype}" for name, dtype in dtypes_items)
         ),
-        "preview": _clip_preview(
-            repr(value.head(3).to_dict(orient="records"))
-        ),
+        "preview": _clip_preview(repr(value.head(3).to_dict(orient="records"))),
     }
 
 
@@ -2689,9 +2706,7 @@ def _build_runtime_status_block(runtime_context):
 
     return (
         "[Runtime Context]\n"
-        "--- runtime status ---\n"
-        + "\n".join(lines)
-        + "\n--- end runtime status ---"
+        "--- runtime status ---\n" + "\n".join(lines) + "\n--- end runtime status ---"
     )
 
 
@@ -2751,9 +2766,7 @@ def _build_runtime_variables_block(runtime_context):
 
     return (
         "[Namespace Variables]\n"
-        "--- variables ---\n"
-        + "\n".join(rendered)
-        + "\n--- end variables ---"
+        "--- variables ---\n" + "\n".join(rendered) + "\n--- end variables ---"
     )
 
 
@@ -2809,11 +2822,13 @@ def _lookup_variables(names, namespace_view, var_properties):
             missing.append(name)
             continue
 
-        found.append(_build_variable_summary(
-            name,
-            info,
-            var_properties.get(name, {}),
-        ))
+        found.append(
+            _build_variable_summary(
+                name,
+                info,
+                var_properties.get(name, {}),
+            )
+        )
     return found, missing
 
 
@@ -2893,14 +2908,20 @@ def _build_variable_summary(name, info, properties):
     # Spyder reports "Array"/"Scalar" as numpy_type, puts the actual dtype
     # in the human-readable type, and converts tuple shapes to JSON lists.
     if dtype in {"Array", "Scalar"}:
-        dtype = type_name.removeprefix("Array of ") if type_name.startswith("Array of ") else ""
+        dtype = (
+            type_name.removeprefix("Array of ")
+            if type_name.startswith("Array of ")
+            else ""
+        )
     if info.get("python_type") == "NDArray":
         type_name = "ndarray"
     # The shape comes from the properties; for array-like kinds the
     # namespace size is the shape when it is a sequence.
     shape = properties.get("array_shape")
     if shape is None and kind in {"array", "dataframe", "series"}:
-        shape = info.get("size") if isinstance(info.get("size"), (list, tuple)) else None
+        shape = (
+            info.get("size") if isinstance(info.get("size"), (list, tuple)) else None
+        )
     if isinstance(shape, list):
         shape = tuple(shape)
     variable = {
@@ -3091,8 +3112,8 @@ def _remove_contiguous_subsequence(lines, subsequence):
 
     # Search from the end, because the latest error is the one removed.
     for start in range(len(lines) - len(subsequence), -1, -1):
-        if lines[start:start + len(subsequence)] == subsequence:
-            remaining = lines[:start] + lines[start + len(subsequence):]
+        if lines[start : start + len(subsequence)] == subsequence:
+            remaining = lines[:start] + lines[start + len(subsequence) :]
             return _strip_surrounding_blank_lines(remaining)
     return list(lines)
 
@@ -3296,9 +3317,7 @@ def _summarize_live_value(value):
     # Dicts: the first 5 key/value pairs.
     if isinstance(value, dict):
         items = list(islice(value.items(), 5))
-        preview = "{" + ", ".join(
-            f"{repr(key)}: {repr(item)}" for key, item in items
-        )
+        preview = "{" + ", ".join(f"{repr(key)}: {repr(item)}" for key, item in items)
         if len(value) > len(items):
             preview += ", ..."
         preview += "}"
@@ -3374,7 +3393,9 @@ def _is_array_like(value):
     bool
         True for numpy arrays and objects that behave like them.
     """
-    return hasattr(value, "shape") and hasattr(value, "dtype") and hasattr(value, "size")
+    return (
+        hasattr(value, "shape") and hasattr(value, "dtype") and hasattr(value, "size")
+    )
 
 
 def _array_preview(value):
@@ -3604,7 +3625,9 @@ def _infer_sequence_dtype(values, fallback_type=""):
         return "bool"
     if all(isinstance(item, int) and not isinstance(item, bool) for item in values):
         return "int"
-    if all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in values):
+    if all(
+        isinstance(item, (int, float)) and not isinstance(item, bool) for item in values
+    ):
         return "float"
     if all(isinstance(item, complex) for item in values):
         return "complex"
@@ -3628,7 +3651,8 @@ def _sequence_range(values):
         are none.
     """
     numeric = [
-        item for item in values
+        item
+        for item in values
         if isinstance(item, (int, float)) and not isinstance(item, bool)
     ]
     if not numeric:

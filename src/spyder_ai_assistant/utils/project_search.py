@@ -39,7 +39,9 @@ def main():
     try:
         service = ProjectToolsService(lambda: request["root"])
         payload, note = service._search_files(
-            request["root"], request["args"], **request["limits"],
+            request["root"],
+            request["args"],
+            **request["limits"],
             on_match=lambda match: emit({"match": match}),
         )
     except ValueError as error:

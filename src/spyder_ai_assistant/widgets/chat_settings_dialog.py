@@ -31,8 +31,14 @@ from spyder_ai_assistant.utils.chat_inference import (
 class ChatSettingsDialog(QDialog):
     """Edit inference overrides for one chat tab."""
 
-    def __init__(self, session_title, defaults, overrides=None, parent=None,
-                 prompt_preset_id=None):
+    def __init__(
+        self,
+        session_title,
+        defaults,
+        overrides=None,
+        parent=None,
+        prompt_preset_id=None,
+    ):
         """Build the dialog for one tab, showing its current overrides.
 
         Parameters
@@ -108,7 +114,9 @@ class ChatSettingsDialog(QDialog):
             self.mode_combo.setItemData(
                 self.mode_combo.count() - 1, preset["description"], Qt.ToolTipRole
             )
-        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(self._prompt_preset_id)))
+        self.mode_combo.setCurrentIndex(
+            max(0, self.mode_combo.findData(self._prompt_preset_id))
+        )
         # The description under the combo follows the selection.
         self.mode_description = QLabel(mode_group)
         self.mode_description.setWordWrap(True)
@@ -210,7 +218,9 @@ class ChatSettingsDialog(QDialog):
     def reset_to_defaults(self):
         """Clear all overrides and show the global defaults again."""
         # Back to the default mode, both overrides off, spins at the defaults.
-        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(normalize_chat_prompt_preset(None))))
+        self.mode_combo.setCurrentIndex(
+            max(0, self.mode_combo.findData(normalize_chat_prompt_preset(None)))
+        )
         self.temperature_checkbox.setChecked(False)
         self.temperature_spin.setValue(self._defaults.get("temperature", 0.5))
         self.max_tokens_checkbox.setChecked(False)
@@ -222,10 +232,12 @@ class ChatSettingsDialog(QDialog):
         return make_chat_inference_record(
             temperature_override=(
                 self.temperature_spin.value()
-                if self.temperature_checkbox.isChecked() else None
+                if self.temperature_checkbox.isChecked()
+                else None
             ),
             max_tokens_override=(
                 self.max_tokens_spin.value()
-                if self.max_tokens_checkbox.isChecked() else None
+                if self.max_tokens_checkbox.isChecked()
+                else None
             ),
         )

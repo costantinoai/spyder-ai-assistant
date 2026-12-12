@@ -95,9 +95,7 @@ def configure_package_logging(level=logging.INFO):
     handler.set_name(_HANDLER_NAME)
     handler.setLevel(level)
     handler.setFormatter(
-        logging.Formatter(
-            "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
-        )
+        logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
     )
     # Keep the package's messages out of Spyder's own log handlers.
     package_logger.addHandler(handler)

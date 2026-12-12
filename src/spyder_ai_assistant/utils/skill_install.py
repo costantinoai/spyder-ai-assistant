@@ -32,7 +32,6 @@ from spyder_ai_assistant.utils.skill_library import (
     parse_skill_file,
 )
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -190,9 +189,7 @@ def install_skill_from_directory(source, install_dir, overwrite=False):
     if real_destination == real_source or real_destination.startswith(
         real_source + os.sep
     ):
-        raise SkillInstallError(
-            "That skill is already in the skills directory."
-        )
+        raise SkillInstallError("That skill is already in the skills directory.")
 
     # Replace an existing copy (allowed by the name check above).
     if os.path.exists(destination):
@@ -292,9 +289,7 @@ def _find_archive_skill_root(archive):
         When the archive holds no SKILL.md.
     """
     candidates = [
-        name
-        for name in archive.namelist()
-        if os.path.basename(name) == SKILL_FILENAME
+        name for name in archive.namelist() if os.path.basename(name) == SKILL_FILENAME
     ]
     if not candidates:
         raise SkillInstallError(
@@ -363,5 +358,3 @@ def install_skill_from_archive(archive_path, install_dir, overwrite=False):
         # been copied to its real home.
         if os.path.exists(staging):
             shutil.rmtree(staging, ignore_errors=True)
-
-

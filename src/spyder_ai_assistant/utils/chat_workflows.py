@@ -9,7 +9,6 @@ from spyder_ai_assistant.utils.chat_inference import (
     format_chat_temperature,
 )
 
-
 # Button labels for the one-click debug actions, keyed by action id.
 DEBUG_ACTION_LABELS = {
     "explain_error": "Explain Error",
@@ -46,8 +45,7 @@ def build_debug_prompt(action, user_text="", context_label=""):
     cleaned_user_text = (user_text or "").strip()
     # Mention the editor context only when one is known.
     context_hint = (
-        f"Current editor context: {context_label}.\n\n"
-        if context_label else ""
+        f"Current editor context: {context_label}.\n\n" if context_label else ""
     )
 
     # One fixed instruction per action; each names the runtime data the
@@ -102,9 +100,15 @@ def build_debug_prompt(action, user_text="", context_label=""):
     return f"{base_prompt}\n\n{context_hint}".rstrip()
 
 
-def build_export_markdown(messages, model_name="", context_label="",
-                          runtime_context=None, prompt_preset_label="",
-                          inference_metadata=None, skill_name=""):
+def build_export_markdown(
+    messages,
+    model_name="",
+    context_label="",
+    runtime_context=None,
+    prompt_preset_label="",
+    inference_metadata=None,
+    skill_name="",
+):
     """Render one conversation plus metadata as Markdown.
 
     Parameters

@@ -33,7 +33,6 @@ from spyder_ai_assistant.utils.skill_library import (
 )
 from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_READ_FILE, tool_result
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -46,10 +45,27 @@ MAX_SKILL_FILE_BYTES = 2_000_000
 # as assets; reading those as text produces noise, not information.
 READABLE_SUFFIXES = frozenset(
     {
-        ".md", ".markdown", ".txt", ".rst",
-        ".py", ".sh", ".bash", ".js", ".ts",
-        ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-        ".csv", ".tsv", ".sql", ".html", ".css", ".xml",
+        ".md",
+        ".markdown",
+        ".txt",
+        ".rst",
+        ".py",
+        ".sh",
+        ".bash",
+        ".js",
+        ".ts",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".csv",
+        ".tsv",
+        ".sql",
+        ".html",
+        ".css",
+        ".xml",
     }
 )
 

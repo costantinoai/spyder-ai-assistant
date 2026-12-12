@@ -19,9 +19,7 @@ class AIChatConfigPage(PluginConfigPage):
 
         # The title says where the settings are; the body names the menus.
 
-        title = QLabel(
-            "<b>AI Chat settings now live in the AI Chat pane.</b>"
-        )
+        title = QLabel("<b>AI Chat settings now live in the AI Chat pane.</b>")
         title.setWordWrap(True)
 
         body = QLabel(

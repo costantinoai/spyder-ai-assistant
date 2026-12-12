@@ -14,13 +14,24 @@ import os
 import re
 from dataclasses import dataclass
 
-
 # An identifier as Python spells it: a letter or underscore, then word characters.
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Words too common to tell files apart; Python keywords are excluded as well.
 _STOP_TERMS = {
-    "self", "true", "false", "none", "return", "yield", "await",
-    "import", "from", "class", "def", "pass", "break", "continue",
+    "self",
+    "true",
+    "false",
+    "none",
+    "return",
+    "yield",
+    "await",
+    "import",
+    "from",
+    "class",
+    "def",
+    "pass",
+    "break",
+    "continue",
 }
 
 
@@ -102,9 +113,14 @@ def extract_completion_terms(prefix, current_word="", max_terms=6):
     return ordered[:max_terms]
 
 
-def build_related_completion_snippets(filename, prefix, current_word,
-                                      document_states, max_snippets=2,
-                                      max_excerpt_chars=220):
+def build_related_completion_snippets(
+    filename,
+    prefix,
+    current_word,
+    document_states,
+    max_snippets=2,
+    max_excerpt_chars=220,
+):
     """Select small relevant snippets from other tracked documents.
 
     Parameters
@@ -161,8 +177,9 @@ def build_related_completion_snippets(filename, prefix, current_word,
     return rows[:max_snippets]
 
 
-def score_completion_candidate(text, current_word="", single_line=False,
-                               related_terms=()):
+def score_completion_candidate(
+    text, current_word="", single_line=False, related_terms=()
+):
     """Return a small deterministic score for one completion candidate.
 
     Parameters
@@ -246,9 +263,7 @@ def _best_snippet_for_terms(filename, text, terms, max_excerpt_chars=220):
         # Which terms occur in this line (case-insensitive); skip lines
         # without any.
         lowered = line.lower()
-        matched_terms = tuple(
-            term for term in terms if term.lower() in lowered
-        )
+        matched_terms = tuple(term for term in terms if term.lower() in lowered)
         if not matched_terms:
             continue
 

@@ -25,7 +25,8 @@ from qtpy.QtWidgets import QApplication
 from spyder.api.config.decorators import on_conf_change
 from spyder.api.plugins import Plugins, SpyderDockablePlugin
 from spyder.api.plugin_registration.decorators import (
-    on_plugin_available, on_plugin_teardown,
+    on_plugin_available,
+    on_plugin_teardown,
 )
 from spyder.plugins.completion.api import CompletionRequestTypes
 
@@ -196,9 +197,7 @@ class _ManualCompletionShortcutFilter(QObject):
             return True
 
         logger.info("Application-level manual AI completion keypress intercepted")
-        self._plugin._schedule_global_manual_completion_shortcut(
-            source="app_keypress"
-        )
+        self._plugin._schedule_global_manual_completion_shortcut(source="app_keypress")
         return True
 
 
@@ -252,8 +251,12 @@ class AIChatPlugin(SpyderDockablePlugin):
     # IPythonConsole is optional — used for live runtime context.
     # VariableExplorer is optional — used to mirror namespace filter settings.
     OPTIONAL = [
-        Plugins.Editor, Plugins.MainMenu, Plugins.Completions,
-        Plugins.Projects, Plugins.IPythonConsole, Plugins.VariableExplorer,
+        Plugins.Editor,
+        Plugins.MainMenu,
+        Plugins.Completions,
+        Plugins.Projects,
+        Plugins.IPythonConsole,
+        Plugins.VariableExplorer,
     ]
 
     # --- Pane positioning ---
@@ -295,6 +298,7 @@ class AIChatPlugin(SpyderDockablePlugin):
         """
         try:
             import qtawesome as qta
+
             return qta.icon("mdi.chat-outline")
         except Exception:
             return cls.create_icon("help")
@@ -348,9 +352,7 @@ class AIChatPlugin(SpyderDockablePlugin):
         widget.update_runtime_context(self._runtime_context.get_current_context())
         widget.update_runtime_shell_targets([], "")
         # The pane reports session changes; saving them is debounced.
-        widget.set_session_state_changed_callback(
-            self._schedule_chat_session_save
-        )
+        widget.set_session_state_changed_callback(self._schedule_chat_session_save)
         widget.set_session_scope_provider(self._get_chat_session_scope_info)
 
         # Chat session persistence: which project the open tabs belong to,
@@ -360,17 +362,13 @@ class AIChatPlugin(SpyderDockablePlugin):
         self._chat_session_state_restored = False
         self._chat_session_save_timer = QTimer(self)
         self._chat_session_save_timer.setSingleShot(True)
-        self._chat_session_save_timer.timeout.connect(
-            self._flush_chat_session_state
-        )
+        self._chat_session_save_timer.timeout.connect(self._flush_chat_session_state)
         self._install_manual_completion_shortcut_filter()
         QTimer.singleShot(0, self._restore_initial_chat_session_state)
         # Ordering marker: everything after this line in the log happened on
         # the event loop, not on Spyder's startup path. The embedded MCP
         # server's start is one of those deferred steps.
-        logger.info(
-            "AI Chat plugin initialization finished; MCP server start deferred"
-        )
+        logger.info("AI Chat plugin initialization finished; MCP server start deferred")
 
     def _init_editor_assistance(self, widget):
         """Create the inline prompt and the shared editor context service.
@@ -509,9 +507,7 @@ class AIChatPlugin(SpyderDockablePlugin):
 
     def _build_completion_provider_settings(self):
         """Return the plugin-backed completion settings for the provider."""
-        return AssistantSettings.from_conf(
-            self.get_conf
-        ).completion_provider_settings()
+        return AssistantSettings.from_conf(self.get_conf).completion_provider_settings()
 
     def _sync_completion_provider_settings(self, provider=None):
         """Push pane settings into the live completion provider config."""
@@ -541,7 +537,9 @@ class AIChatPlugin(SpyderDockablePlugin):
             except Exception as error:
                 logger.warning(
                     "Could not push completion setting %s=%r to the provider: %s",
-                    key, value, error,
+                    key,
+                    value,
+                    error,
                 )
                 continue
             changed.append(f"{key}: {current!r} -> {value!r}")
@@ -569,9 +567,7 @@ class AIChatPlugin(SpyderDockablePlugin):
                 "Skipping provider refresh because the chat widget is not ready yet"
             )
             return
-        widget.update_chat_provider_settings(
-            self._build_chat_provider_settings()
-        )
+        widget.update_chat_provider_settings(self._build_chat_provider_settings())
         self._sync_completion_provider_settings()
 
     def _sync_chat_model_selection_from_conf(self):
@@ -704,9 +700,7 @@ class AIChatPlugin(SpyderDockablePlugin):
             # nothing to run, so answer without touching a thread.
             on_result(prepared.result)
             return
-        logger.info(
-            "Running project tool %s on a worker thread", prepared.tool
-        )
+        logger.info("Running project tool %s on a worker thread", prepared.tool)
         self._background_tools.submit(
             partial(self._project_tools.run_prepared, prepared),
             partial(self._deliver_project_tool_result, prepared, on_result),
@@ -975,9 +969,7 @@ class AIChatPlugin(SpyderDockablePlugin):
                 args.get("arguments"),
             )
         except SkillScriptError as error:
-            on_result(
-                self._skill_tools.error_result(TOOL_SKILL_RUN_SCRIPT, str(error))
-            )
+            on_result(self._skill_tools.error_result(TOOL_SKILL_RUN_SCRIPT, str(error)))
             return False
 
         trust = load_trust_state()
@@ -1170,14 +1162,16 @@ class AIChatPlugin(SpyderDockablePlugin):
                 "Provider profile probe failed on its worker thread: %s",
                 error,
             )
-            on_result({
-                "ok": False,
-                "profile_id": profile.get("profile_id", ""),
-                "endpoint": "",
-                "model_count": 0,
-                "models": [],
-                "error": f"{type(error).__name__}: {error}",
-            })
+            on_result(
+                {
+                    "ok": False,
+                    "profile_id": profile.get("profile_id", ""),
+                    "endpoint": "",
+                    "model_count": 0,
+                    "models": [],
+                    "error": f"{type(error).__name__}: {error}",
+                }
+            )
             return
         logger.info(
             "Provider profile probe finished: ok=%s models=%s",
@@ -1288,19 +1282,13 @@ class AIChatPlugin(SpyderDockablePlugin):
         logger.info("Editor plugin became available for AI Chat wiring")
 
         # Register context menu actions on each new editor that opens
-        editor_plugin.sig_codeeditor_created.connect(
-            self._on_codeeditor_created
-        )
+        editor_plugin.sig_codeeditor_created.connect(self._on_codeeditor_created)
         # Update toolbar context label when the user switches tabs
-        editor_plugin.sig_codeeditor_changed.connect(
-            self._on_codeeditor_changed
-        )
+        editor_plugin.sig_codeeditor_changed.connect(self._on_codeeditor_changed)
         # Tear down ghost text wiring when an editor closes. Guarded because
         # the signal is only present in recent Spyder 6 releases.
         try:
-            editor_plugin.sig_codeeditor_deleted.connect(
-                self._on_codeeditor_deleted
-            )
+            editor_plugin.sig_codeeditor_deleted.connect(self._on_codeeditor_deleted)
         except AttributeError:
             logger.warning(
                 "This Spyder build has no sig_codeeditor_deleted; ghost text "
@@ -1326,16 +1314,10 @@ class AIChatPlugin(SpyderDockablePlugin):
     def on_editor_teardown(self):
         """Disconnect editor signals during teardown."""
         editor_plugin = self.get_plugin(Plugins.Editor)
-        editor_plugin.sig_codeeditor_created.disconnect(
-            self._on_codeeditor_created
-        )
-        editor_plugin.sig_codeeditor_changed.disconnect(
-            self._on_codeeditor_changed
-        )
+        editor_plugin.sig_codeeditor_created.disconnect(self._on_codeeditor_created)
+        editor_plugin.sig_codeeditor_changed.disconnect(self._on_codeeditor_changed)
         try:
-            editor_plugin.sig_codeeditor_deleted.disconnect(
-                self._on_codeeditor_deleted
-            )
+            editor_plugin.sig_codeeditor_deleted.disconnect(self._on_codeeditor_deleted)
         except (AttributeError, TypeError):
             pass  # Never connected on this Spyder build
 
@@ -1450,9 +1432,7 @@ class AIChatPlugin(SpyderDockablePlugin):
             try:
                 manager.cleanup()
             except Exception:
-                logger.exception(
-                    "Ghost text cleanup failed for a closing editor"
-                )
+                logger.exception("Ghost text cleanup failed for a closing editor")
 
         # Drop the filename → editor entries pointing at this editor so a late
         # completion is not routed to a widget that is going away.
@@ -1512,9 +1492,7 @@ class AIChatPlugin(SpyderDockablePlugin):
             ),
             post_accept_completion_delay_ms=self.get_conf(
                 "post_accept_completion_delay_ms",
-                default=ASSISTANT_CONF_DEFAULTS[
-                    "post_accept_completion_delay_ms"
-                ],
+                default=ASSISTANT_CONF_DEFAULTS["post_accept_completion_delay_ms"],
             ),
             manual_only=self.get_conf(
                 "completion_manual_only",
@@ -1768,6 +1746,7 @@ class AIChatPlugin(SpyderDockablePlugin):
         # Build the prompt from the action type, selection, and filename.
         # Read the user's custom prompt template from config if available.
         import os
+
         filename = editor_plugin.get_current_filename() or ""
         basename = os.path.basename(filename) if filename else "untitled"
         prompt_template = self.get_conf(f"prompt_{action}", default=None)
@@ -1859,16 +1838,14 @@ class AIChatPlugin(SpyderDockablePlugin):
             "storage_path": str(storage_path),
         }
 
-    def _switch_chat_session_scope(self, project_path, restore=True,
-                                   save_current=True):
+    def _switch_chat_session_scope(self, project_path, restore=True, save_current=True):
         """Save the current scope and load sessions for the new scope."""
         # Same storage file: at most reload it; no scope change is needed.
         new_storage_path = self._resolve_chat_session_storage_path(project_path)
         current_storage_path = self._chat_session_storage_path
 
-        if (
-            current_storage_path is not None
-            and str(new_storage_path) == str(current_storage_path)
+        if current_storage_path is not None and str(new_storage_path) == str(
+            current_storage_path
         ):
             if restore:
                 self._restore_chat_session_state(new_storage_path)
@@ -1892,10 +1869,7 @@ class AIChatPlugin(SpyderDockablePlugin):
     def _restore_chat_session_state(self, storage_path):
         """Load persisted chat sessions and restore them into the widget."""
         state = load_chat_session_state(storage_path)
-        session_count = (
-            len(state.get("sessions", []))
-            if isinstance(state, dict) else 0
-        )
+        session_count = len(state.get("sessions", [])) if isinstance(state, dict) else 0
         self.get_widget().restore_session_state(state)
         logger.info(
             "Restored %d chat session(s) from %s",
@@ -1906,10 +1880,8 @@ class AIChatPlugin(SpyderDockablePlugin):
     def _schedule_chat_session_save(self):
         """Debounce chat-session persistence after UI state changes."""
         if self._chat_session_storage_path is None:
-            self._chat_session_storage_path = (
-                self._resolve_chat_session_storage_path(
-                    self._get_active_project_path()
-                )
+            self._chat_session_storage_path = self._resolve_chat_session_storage_path(
+                self._get_active_project_path()
             )
 
         self._chat_session_save_timer.start(250)
@@ -1923,10 +1895,8 @@ class AIChatPlugin(SpyderDockablePlugin):
 
         # Resolve the storage file of the current project the first time.
         if self._chat_session_storage_path is None:
-            self._chat_session_storage_path = (
-                self._resolve_chat_session_storage_path(
-                    self._get_active_project_path()
-                )
+            self._chat_session_storage_path = self._resolve_chat_session_storage_path(
+                self._get_active_project_path()
             )
 
         widget = self.get_widget()
@@ -2001,8 +1971,16 @@ class AIChatPlugin(SpyderDockablePlugin):
             selection_end=cursor.selectionEnd(),
         )
 
-    def _review_code_for_editor(self, editor, code, *, cursor_position,
-                                selection_start, selection_end, default_mode=None):
+    def _review_code_for_editor(
+        self,
+        editor,
+        code,
+        *,
+        cursor_position,
+        selection_start,
+        selection_end,
+        default_mode=None,
+    ):
         """Show the apply review for ``code`` in ``editor``; apply what is accepted.
 
         The one review path for code from the chat's Apply... and from the
@@ -2044,7 +2022,9 @@ class AIChatPlugin(SpyderDockablePlugin):
         accepted = dialog.accepted_hunk_indexes()
         logger.info(
             "Accepted code apply review in %s mode (%d of %d changes)",
-            plan["effective_mode"], len(accepted), len(hunks),
+            plan["effective_mode"],
+            len(accepted),
+            len(hunks),
         )
         self._apply_code_into_editor(editor, code, plan, hunks, accepted)
 
@@ -2102,7 +2082,9 @@ class AIChatPlugin(SpyderDockablePlugin):
             for relative in (self._relative_to_root(path, root) for path in open_paths)
             if relative
         ]
-        budget = WalkBudget(max_entries=MENTION_WALK_ENTRIES, timeout_s=MENTION_WALK_SECONDS)
+        budget = WalkBudget(
+            max_entries=MENTION_WALK_ENTRIES, timeout_s=MENTION_WALK_SECONDS
+        )
         project_files = sorted(
             relative for relative, _absolute in walk_project_files(root, root, budget)
         )
@@ -2151,9 +2133,12 @@ class AIChatPlugin(SpyderDockablePlugin):
         first = document.findBlock(cursor.selectionStart()).blockNumber() + 1
         last = document.findBlock(cursor.selectionEnd()).blockNumber() + 1
         # A selection that ends at the start of a line does not include it.
-        if cursor.hasSelection() and last > first and document.findBlock(
-            cursor.selectionEnd()
-        ).position() == cursor.selectionEnd():
+        if (
+            cursor.hasSelection()
+            and last > first
+            and document.findBlock(cursor.selectionEnd()).position()
+            == cursor.selectionEnd()
+        ):
             last -= 1
         logger.info("Sending %s lines %d-%d to the chat", relative, first, last)
         self.switch_to_plugin()
@@ -2323,9 +2308,7 @@ class AIChatPlugin(SpyderDockablePlugin):
         provider.sig_ghost_text_ready.connect(self._on_ghost_text_ready)
         self._ghost_text_signal_provider = provider
         self._completion_provider_instance = provider
-        logger.info(
-            "Ghost text signal connected to AI completion provider lazily"
-        )
+        logger.info("Ghost text signal connected to AI completion provider lazily")
         return provider
 
     def _request_manual_ai_completion(self, codeeditor):
@@ -2375,9 +2358,7 @@ class AIChatPlugin(SpyderDockablePlugin):
 
         # Bring the provider's copy of the document up to date.
         language = getattr(codeeditor, "language", "python") or "python"
-        self._sync_manual_completion_document(
-            provider, language, filename, editor_text
-        )
+        self._sync_manual_completion_document(provider, language, filename, editor_text)
 
         # Build the completion request at the cursor and send it.
         req, current_word = self._build_manual_completion_request(
@@ -2415,7 +2396,9 @@ class AIChatPlugin(SpyderDockablePlugin):
         else:
             editor_text, cursor_position = codeeditor.toPlainText(), cursor.position()
         cursor = QTextCursor(codeeditor.document())
-        cursor.setPosition(min(cursor_position, codeeditor.document().characterCount() - 1))
+        cursor.setPosition(
+            min(cursor_position, codeeditor.document().characterCount() - 1)
+        )
         return manager, editor_text, cursor
 
     def _is_duplicate_manual_completion(self, filename, cursor):
@@ -2458,7 +2441,9 @@ class AIChatPlugin(SpyderDockablePlugin):
         self._last_manual_completion_at = now
         return False
 
-    def _sync_manual_completion_document(self, provider, language, filename, editor_text):
+    def _sync_manual_completion_document(
+        self, provider, language, filename, editor_text
+    ):
         """Send the editor text to the provider when its copy differs.
 
         Parameters
@@ -2491,9 +2476,11 @@ class AIChatPlugin(SpyderDockablePlugin):
                 logger.debug(
                     "Manual AI completion synced editor text for %s via %s (%d chars)",
                     filename,
-                    "DID_OPEN"
-                    if sync_type == CompletionRequestTypes.DOCUMENT_DID_OPEN
-                    else "DID_CHANGE",
+                    (
+                        "DID_OPEN"
+                        if sync_type == CompletionRequestTypes.DOCUMENT_DID_OPEN
+                        else "DID_CHANGE"
+                    ),
                     len(editor_text),
                 )
             else:
@@ -2539,7 +2526,8 @@ class AIChatPlugin(SpyderDockablePlugin):
         req = {
             "file": filename,
             "_ai_request_origin": (
-                "manual" if manager is None or getattr(manager, "_request_is_manual", True)
+                "manual"
+                if manager is None or getattr(manager, "_request_is_manual", True)
                 else "automatic"
             ),
             "line": cursor.blockNumber(),
@@ -2551,7 +2539,9 @@ class AIChatPlugin(SpyderDockablePlugin):
         }
         return req, current_word
 
-    def _send_manual_completion_request(self, provider, language, req, req_id, current_word):
+    def _send_manual_completion_request(
+        self, provider, language, req, req_id, current_word
+    ):
         """Send one manual completion request to the provider and log it.
 
         Parameters
@@ -2822,7 +2812,9 @@ class AIChatPlugin(SpyderDockablePlugin):
 
     def _defer_conf_reaction(self, callback):
         """Apply a settings burst once, using its final configuration."""
-        if getattr(self, "_closing", False) or not hasattr(self, "_conf_reaction_timer"):
+        if getattr(self, "_closing", False) or not hasattr(
+            self, "_conf_reaction_timer"
+        ):
             return
         self._conf_reactions.add(callback)
         self._conf_reaction_timer.start(0)

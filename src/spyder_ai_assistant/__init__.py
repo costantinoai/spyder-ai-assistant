@@ -5,6 +5,7 @@
 # which Spyder's dependency checker compares to validate external plugins.
 try:
     from importlib.metadata import version as _get_version
+
     __version__ = _get_version("spyder-ai-assistant")
 except Exception:
     # Running from a source tree that was never installed: no metadata exists,

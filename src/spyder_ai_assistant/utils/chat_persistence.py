@@ -39,9 +39,7 @@ NOTICE_LEVELS = ("info", "warning", "error")
 # project is open, and the file's place inside a Spyder project.
 CHAT_SESSION_STATE_VERSION = 4
 GLOBAL_CHAT_STATE_FILENAME = "spyder-ai-assistant-chat-sessions.json"
-PROJECT_CHAT_STATE_RELATIVE_PATH = (
-    ".spyproject/ai-assistant/chat-sessions.json"
-)
+PROJECT_CHAT_STATE_RELATIVE_PATH = ".spyproject/ai-assistant/chat-sessions.json"
 
 
 def get_chat_session_storage_path(project_path=None):
@@ -64,11 +62,16 @@ def get_chat_session_storage_path(project_path=None):
     return Path(get_conf_path(GLOBAL_CHAT_STATE_FILENAME))
 
 
-def make_chat_session_record(title="", messages=None, session_id=None,
-                             created_at=None, updated_at=None,
-                             prompt_preset_id=None,
-                             temperature_override=None,
-                             max_tokens_override=None):
+def make_chat_session_record(
+    title="",
+    messages=None,
+    session_id=None,
+    created_at=None,
+    updated_at=None,
+    prompt_preset_id=None,
+    temperature_override=None,
+    max_tokens_override=None,
+):
     """Return one normalized persisted chat session record.
 
     Parameters
@@ -166,8 +169,7 @@ def remove_chat_session_from_history(history_sessions, session_id):
     # Keep every session but the one named; a changed length means a removal.
     normalized = _normalize_sessions(history_sessions)
     remaining = [
-        session for session in normalized
-        if session["session_id"] != session_id
+        session for session in normalized if session["session_id"] != session_id
     ]
     return remaining, len(remaining) != len(normalized)
 
@@ -200,23 +202,26 @@ def build_chat_session_history_rows(history_sessions, open_session_ids=None):
         # An untitled session is shown by its first user message.
         preview = _build_session_preview(session["messages"])
         preset = get_chat_prompt_preset(session.get("prompt_preset_id"))
-        rows.append({
-            "session_id": session["session_id"],
-            "title": session["title"] or preview or "Untitled chat",
-            "preview": preview,
-            "message_count": len(session["messages"]),
-            "prompt_preset_id": preset["id"],
-            "prompt_preset_label": preset["label"],
-            "updated_at": session["updated_at"],
-            "updated_label": _format_timestamp_label(session["updated_at"]),
-            "is_open": session["session_id"] in open_ids,
-        })
+        rows.append(
+            {
+                "session_id": session["session_id"],
+                "title": session["title"] or preview or "Untitled chat",
+                "preview": preview,
+                "message_count": len(session["messages"]),
+                "prompt_preset_id": preset["id"],
+                "prompt_preset_label": preset["label"],
+                "updated_at": session["updated_at"],
+                "updated_label": _format_timestamp_label(session["updated_at"]),
+                "is_open": session["session_id"] in open_ids,
+            }
+        )
 
     return rows
 
 
-def filter_chat_session_history_rows(rows, search_text="", status_filter="all",
-                                     sort_key="updated_desc"):
+def filter_chat_session_history_rows(
+    rows, search_text="", status_filter="all", sort_key="updated_desc"
+):
     """Filter and sort session-history rows for the browser UI.
 
     Parameters
@@ -472,12 +477,16 @@ def _normalize_messages(messages):
         # What the transcript showed about this reply (a proposed edit and
         # its outcome, a turn stopped at the limit), so a restored session
         # shows it again. Only replies carry notices.
-        notices = _normalize_notices(message.get("notices")) if role == "assistant" else []
+        notices = (
+            _normalize_notices(message.get("notices")) if role == "assistant" else []
+        )
         if notices:
             entry["notices"] = notices
         # The files a user message mentioned, as they were read when it was
         # sent, so the model gets the same text again after a restore.
-        attachments = _normalize_attachments(message.get("attachments")) if role == "user" else []
+        attachments = (
+            _normalize_attachments(message.get("attachments")) if role == "user" else []
+        )
         if attachments:
             entry["attachments"] = attachments
         normalized.append(entry)
@@ -506,7 +515,8 @@ def _normalize_attachments(attachments):
     return [
         {key: item[key] for key in keys}
         for item in attachments
-        if isinstance(item, dict) and all(isinstance(item.get(key), str) for key in keys)
+        if isinstance(item, dict)
+        and all(isinstance(item.get(key), str) for key in keys)
     ]
 
 

@@ -11,7 +11,6 @@ import math
 
 from spyder_ai_assistant.utils.coerce import bounded_int
 
-
 # Defaults and allowed ranges for the two per-chat sampling options.
 DEFAULT_CHAT_TEMPERATURE = 0.5
 DEFAULT_CHAT_MAX_TOKENS = 1024
@@ -115,8 +114,9 @@ def normalize_chat_max_tokens(value):
     if not isinstance(value, (int, float)):
         return DEFAULT_CHAT_MAX_TOKENS
     # Convert to an integer inside the allowed token range.
-    return bounded_int(value, DEFAULT_CHAT_MAX_TOKENS,
-                       MIN_CHAT_MAX_TOKENS, MAX_CHAT_MAX_TOKENS)
+    return bounded_int(
+        value, DEFAULT_CHAT_MAX_TOKENS, MIN_CHAT_MAX_TOKENS, MAX_CHAT_MAX_TOKENS
+    )
 
 
 def normalize_chat_max_tokens_override(value):
@@ -163,15 +163,16 @@ def make_chat_inference_record(temperature_override=None, max_tokens_override=No
         "temperature_override": normalize_chat_temperature_override(
             temperature_override
         ),
-        "max_tokens_override": normalize_chat_max_tokens_override(
-            max_tokens_override
-        ),
+        "max_tokens_override": normalize_chat_max_tokens_override(max_tokens_override),
     }
 
 
-def resolve_chat_inference_options(default_temperature, default_max_tokens,
-                                   temperature_override=None,
-                                   max_tokens_override=None):
+def resolve_chat_inference_options(
+    default_temperature,
+    default_max_tokens,
+    temperature_override=None,
+    max_tokens_override=None,
+):
     """Resolve global defaults plus optional per-tab overrides.
 
     Parameters
@@ -213,12 +214,8 @@ def resolve_chat_inference_options(default_temperature, default_max_tokens,
         "num_predict": (
             num_predict if num_predict is not None else defaults["num_predict"]
         ),
-        "temperature_source": (
-            "override" if temperature is not None else "default"
-        ),
-        "num_predict_source": (
-            "override" if num_predict is not None else "default"
-        ),
+        "temperature_source": ("override" if temperature is not None else "default"),
+        "num_predict_source": ("override" if num_predict is not None else "default"),
         "temperature_override": temperature,
         "max_tokens_override": num_predict,
         "default_temperature": defaults["temperature"],

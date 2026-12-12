@@ -105,8 +105,7 @@ def locate_edit_target(root, relative_path, max_bytes=MAX_FILE_BYTES):
     # An existing target must be small enough and free of NUL bytes (text).
     if os.path.getsize(absolute) > max_bytes:
         raise ProjectEditError(
-            f"{relative} is too large to edit this way "
-            f"(limit {max_bytes} bytes)."
+            f"{relative} is too large to edit this way " f"(limit {max_bytes} bytes)."
         )
     with open(absolute, "rb") as handle:
         if b"\x00" in handle.read(_BINARY_SNIFF_BYTES):
@@ -149,7 +148,9 @@ def replace_exactly_once(before_text, old_text, new_text):
             "text to replace; an empty `old_text` is only for a new file."
         )
     if old_text == new_text:
-        raise ProjectEditError("`old_text` and `new_text` are the same; nothing would change.")
+        raise ProjectEditError(
+            "`old_text` and `new_text` are the same; nothing would change."
+        )
     # Count the occurrences: zero and several are both refused.
     count = before_text.count(old_text)
     if count == 0:
@@ -265,7 +266,8 @@ def build_edit_observation(relative, accepted, total, is_new_file):
         return f"The user accepted the proposal: {relative} was created and opened in the editor."
     # Say whether all changes or only some were applied.
     amount = (
-        f"applied all {total} changes" if accepted == total
+        f"applied all {total} changes"
+        if accepted == total
         else f"applied {accepted} of {total} changes and rejected the rest"
     )
     return (
@@ -340,7 +342,11 @@ def describe_edit_notice(request, result):
     """
     # Name the file from the result, then the request, then generically.
     payload = result.get("payload") or {}
-    path = payload.get("path") or ((request or {}).get("args") or {}).get("path") or "a file"
+    path = (
+        payload.get("path")
+        or ((request or {}).get("args") or {}).get("path")
+        or "a file"
+    )
     # A refused proposal is a warning that carries its reason.
     if not result.get("ok"):
         return {

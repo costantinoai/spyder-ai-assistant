@@ -28,8 +28,10 @@ STREAM_RENDER_INTERVAL_MAX_MS = 500
 SCROLL_BOTTOM_THRESHOLD_PX = 30
 # The appearance settings that change how the Markdown renderer draws code.
 RENDERER_APPEARANCE_KEYS = (
-    "code_font_family", "code_font_size",
-    "pygments_style_dark", "pygments_style_light",
+    "code_font_family",
+    "code_font_size",
+    "pygments_style_dark",
+    "pygments_style_light",
 )
 # Who a message is from. A notice is the assistant speaking about itself
 # (an error, a tool that ran), so it sits on the assistant's side.
@@ -138,7 +140,7 @@ def split_thinking(text):
     if end < 0:
         return text[start:], "", False
     # Closed: reasoning between the tags, the answer after the closing tag.
-    return text[start:end], text[end + len("</think>"):].lstrip("\n"), True
+    return text[start:end], text[end + len("</think>") :].lstrip("\n"), True
 
 
 def thinking_html(renderer, text, label, font_family, font_size):
@@ -152,10 +154,10 @@ def thinking_html(renderer, text, label, font_family, font_size):
         ' style="margin-top:6px; margin-bottom:2px;">'
         f'<tr><td style="background-color:{theme["thinking_bg"]};'
         f' color:{theme["thinking_text"]}; font-family:{font_family};'
-        f' font-size:{size}pt; font-style:italic;'
+        f" font-size:{size}pt; font-style:italic;"
         f' border-left:3px solid {theme["thinking_border"]};">'
         f'<b style="font-style:normal; font-size:{max(7, size - 1)}pt;">'
-        f'{label}</b><br>{renderer.render(text)}</td></tr></table>'
+        f"{label}</b><br>{renderer.render(text)}</td></tr></table>"
     )
 
 

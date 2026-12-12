@@ -331,7 +331,8 @@ class HunkReviewDialog(QDialog):
         total = len(self._hunks)
         self.review_label.setText(
             f"{len(accepted)} of {total} changes will be applied"
-            if total else "Nothing to review"
+            if total
+            else "Nothing to review"
         )
         # With everything accepted the button keeps the wording people know;
         # a partial apply says so, and an empty one cannot be confirmed.
@@ -451,9 +452,7 @@ class CodeApplyDialog(HunkReviewDialog):
         )
 
         # Open on the chosen mode and show its preview.
-        self.mode_combo.setCurrentIndex(
-            self.mode_combo.findData(self._default_mode)
-        )
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData(self._default_mode))
         self._refresh_preview()
         # Connected only now, so building the combo does not redraw early.
         self.mode_combo.currentIndexChanged.connect(self._refresh_preview)
@@ -547,4 +546,6 @@ class CodeApplyDialog(HunkReviewDialog):
         # above and the code is in the review below, so repeating them here
         # only took room from the review.
         self.summary_label.setText(plan["note"])
-        self._show_change(plan["document_text"], plan["updated_text"], plan["mode_label"])
+        self._show_change(
+            plan["document_text"], plan["updated_text"], plan["mode_label"]
+        )

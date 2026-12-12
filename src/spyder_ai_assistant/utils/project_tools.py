@@ -37,7 +37,10 @@ from typing import Any, Callable, Optional
 from spyder_ai_assistant.utils.coerce import bounded_int
 from spyder_ai_assistant.utils.bounded_process import run_bounded_command
 from spyder_ai_assistant.utils.project_files import (
-    SKIP_DIRS, MAX_WALK_ENTRIES, WalkBudget, resolve_project_path,
+    SKIP_DIRS,
+    MAX_WALK_ENTRIES,
+    WalkBudget,
+    resolve_project_path,
     walk_project_files,
 )
 from spyder_ai_assistant.utils.tool_protocol import (
@@ -74,8 +77,9 @@ GIT_TIMEOUT_S = 8
 _BINARY_SNIFF_BYTES = 4096
 
 
-def dispatch_chat_tool_request(request, runtime_executor, project_executor,
-                               skill_executor=None):
+def dispatch_chat_tool_request(
+    request, runtime_executor, project_executor, skill_executor=None
+):
     """Route one chat tool request to the executor for its family.
 
     The chat turn controller only knows "an executor"; this keeps the
@@ -199,7 +203,7 @@ def read_project_file(root, args):
     end = bounded_int(args.get("end_line"), total_lines, 1, max(total_lines, 1))
     if end < start:
         raise ValueError("end_line must not be smaller than start_line.")
-    selected = lines[start - 1:end]
+    selected = lines[start - 1 : end]
     text = "\n".join(selected)
     # Cut the text at the character limit and say so in the note.
     max_chars = bounded_int(args.get("max_chars"), MAX_READ_CHARS, 1, MAX_READ_CHARS)
@@ -217,6 +221,31 @@ def read_project_file(root, args):
         "truncated": truncated,
         "content": text,
     }, note
+
+
+def _search_child_environment():
+    """Return the environment for the search child process.
+
+    This package's folder goes first on the child's import path, so it
+    imports the same code even when the plugin is not installed.
+
+    Returns
+    -------
+    dict
+        A copy of ``os.environ`` with ``PYTHONPATH`` extended.
+    """
+    environment = dict(os.environ)
+    package_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+    environment["PYTHONPATH"] = os.pathsep.join(
+        filter(
+            None,
+            (
+                os.path.abspath(package_root),
+                environment.get("PYTHONPATH", ""),
+            ),
+        )
+    )
+    return environment
 
 
 class ProjectToolsService:
@@ -301,22 +330,37 @@ class ProjectToolsService:
         # Refuse early when access is off, no root exists or the tool is
         # unknown, so no worker thread is started for a request that fails.
         if not self._enabled_resolver():
-            return PreparedToolRequest(tool, args, result=self.error_result(
+            return PreparedToolRequest(
                 tool,
-                "Project file access is disabled in Assistant Settings "
-                "(Advanced tab).",
-            ))
+                args,
+                result=self.error_result(
+                    tool,
+                    "Project file access is disabled in Assistant Settings "
+                    "(Advanced tab).",
+                ),
+            )
         root = self.resolve_root()
         if not root:
-            return PreparedToolRequest(tool, args, result=self.error_result(
+            return PreparedToolRequest(
                 tool,
-                "No project or file is open in Spyder, so there is no "
-                "project root to read from.",
-            ))
+                args,
+                result=self.error_result(
+                    tool,
+                    "No project or file is open in Spyder, so there is no "
+                    "project root to read from.",
+                ),
+            )
         if tool not in self._handlers():
-            return PreparedToolRequest(tool, args, root=root, result=self.error_result(
-                tool, f"Unsupported project tool: {tool!r}", root=root,
-            ))
+            return PreparedToolRequest(
+                tool,
+                args,
+                root=root,
+                result=self.error_result(
+                    tool,
+                    f"Unsupported project tool: {tool!r}",
+                    root=root,
+                ),
+            )
         return PreparedToolRequest(tool, args, root=root)
 
     def run_prepared(self, prepared: PreparedToolRequest) -> dict[str, Any]:
@@ -359,7 +403,9 @@ class ProjectToolsService:
         except Exception as error:  # pragma: no cover - defensive
             logger.exception("Project tool %s failed", tool)
             return self.error_result(
-                tool, f"{tool} failed: {error}", root=prepared.root,
+                tool,
+                f"{tool} failed: {error}",
+                root=prepared.root,
             )
         logger.info("Project tool %s completed (%s)", tool, note or "ok")
         return tool_result(
@@ -459,7 +505,9 @@ class ProjectToolsService:
         subdir = self._resolve_path(root, args.get("subdir", ""))
         if not os.path.isdir(subdir):
             raise ValueError(f"Not a directory: {os.path.relpath(subdir, root)}")
-        limit = bounded_int(args.get("max_entries"), MAX_LIST_ENTRIES, 1, MAX_LIST_ENTRIES)
+        limit = bounded_int(
+            args.get("max_entries"), MAX_LIST_ENTRIES, 1, MAX_LIST_ENTRIES
+        )
         pattern = str(args.get("glob", "") or "").strip()
         files = []
         truncated = False
@@ -503,32 +551,35 @@ class ProjectToolsService:
         """
         # The request the child reads from standard input.
         request = {
-            "root": root, "args": args,
+            "root": root,
+            "args": args,
             "limits": {
-                "max_files": MAX_SEARCH_FILES, "max_bytes": MAX_SEARCH_BYTES,
-                "max_entries": MAX_WALK_ENTRIES, "timeout_s": SEARCH_TIMEOUT_S,
+                "max_files": MAX_SEARCH_FILES,
+                "max_bytes": MAX_SEARCH_BYTES,
+                "max_entries": MAX_WALK_ENTRIES,
+                "timeout_s": SEARCH_TIMEOUT_S,
             },
         }
         timed_out = False
-        # Put this package's folder first on the child's import path, so it
-        # imports the same code even when the plugin is not installed.
-        environment = dict(os.environ)
-        package_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-        environment["PYTHONPATH"] = os.pathsep.join(filter(None, (
-            os.path.abspath(package_root), environment.get("PYTHONPATH", ""),
-        )))
+        environment = _search_child_environment()
         # Run the child under the timeout; on timeout keep its partial output.
         try:
             completed = subprocess.run(
                 [sys.executable, "-m", "spyder_ai_assistant.utils.project_search"],
-                input=json.dumps(request), capture_output=True, text=True,
-                encoding="utf-8", timeout=SEARCH_TIMEOUT_S, check=False,
+                input=json.dumps(request),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=SEARCH_TIMEOUT_S,
+                check=False,
                 env=environment,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
             output = completed.stdout
             if completed.returncode:
-                logger.debug("Project search process failed: %s", completed.stderr[-2000:])
+                logger.debug(
+                    "Project search process failed: %s", completed.stderr[-2000:]
+                )
                 raise ValueError("The project search process failed.")
         except subprocess.TimeoutExpired as error:
             output = error.stdout or b""
@@ -556,9 +607,17 @@ class ProjectToolsService:
             f"{len(matches)} match(es); search stopped after {SEARCH_TIMEOUT_S:g}s (truncated)"
         )
 
-    def _search_files(self, root, args, *, on_match=None, max_files=MAX_SEARCH_FILES,
-                      max_bytes=MAX_SEARCH_BYTES, max_entries=MAX_WALK_ENTRIES,
-                      timeout_s=SEARCH_TIMEOUT_S):
+    def _search_files(
+        self,
+        root,
+        args,
+        *,
+        on_match=None,
+        max_files=MAX_SEARCH_FILES,
+        max_bytes=MAX_SEARCH_BYTES,
+        max_entries=MAX_WALK_ENTRIES,
+        timeout_s=SEARCH_TIMEOUT_S,
+    ):
         """Search project text files for a pattern (regex, case-insensitive).
 
         Runs inside the search child process (``project_search``), which
@@ -594,7 +653,9 @@ class ProjectToolsService:
         # Check and compile the pattern before touching any file.
         regex = self._compile_search_pattern(args)
         file_glob = str(args.get("glob", "") or "").strip()
-        limit = bounded_int(args.get("max_results"), MAX_SEARCH_RESULTS, 1, MAX_SEARCH_RESULTS)
+        limit = bounded_int(
+            args.get("max_results"), MAX_SEARCH_RESULTS, 1, MAX_SEARCH_RESULTS
+        )
         # Running totals that the limits are checked against.
         matches = []
         scanned = 0
@@ -664,7 +725,9 @@ class ProjectToolsService:
             raise ValueError(f"{TOOL_PROJECT_SEARCH} needs a 'pattern' argument.")
         # Very long patterns are refused to bound compile and match cost.
         if len(pattern) > MAX_SEARCH_PATTERN_CHARS:
-            raise ValueError(f"Search patterns are limited to {MAX_SEARCH_PATTERN_CHARS} characters.")
+            raise ValueError(
+                f"Search patterns are limited to {MAX_SEARCH_PATTERN_CHARS} characters."
+            )
         try:
             return re.compile(pattern, re.IGNORECASE)
         except re.error as error:
@@ -771,7 +834,9 @@ class ProjectToolsService:
         """
         del args
         output, truncated = self._run_git(root, ["status", "--short", "--branch"])
-        return {"status": output, "truncated": truncated}, "git status" + (" (truncated)" if truncated else "")
+        return {"status": output, "truncated": truncated}, "git status" + (
+            " (truncated)" if truncated else ""
+        )
 
     def _git_diff(self, root, args):
         """Return the working-tree or staged diff, optionally for one path.
@@ -796,7 +861,9 @@ class ProjectToolsService:
         # A path is checked against the root before git sees it.
         path = str(args.get("path", "") or "").strip()
         if path:
-            command.extend(["--", os.path.relpath(self._resolve_path(root, path), root)])
+            command.extend(
+                ["--", os.path.relpath(self._resolve_path(root, path), root)]
+            )
         max_chars = bounded_int(args.get("max_chars"), MAX_GIT_CHARS, 1, MAX_GIT_CHARS)
         output, truncated = self._run_git(root, command, max_chars=max_chars)
         note = "git diff" + (" (staged)" if "--cached" in command else "")
@@ -821,13 +888,23 @@ class ProjectToolsService:
         """
         # One header line (hash, date, author) and the subject per commit.
         count = bounded_int(args.get("max_count"), 10, 1, MAX_GIT_LOG_COUNT)
-        command = ["log", "--no-color", f"--max-count={count}", "--date=short",
-                   "--format=%h %ad %an%n    %s"]
+        command = [
+            "log",
+            "--no-color",
+            f"--max-count={count}",
+            "--date=short",
+            "--format=%h %ad %an%n    %s",
+        ]
         path = str(args.get("path", "") or "").strip()
         if path:
-            command.extend(["--", os.path.relpath(self._resolve_path(root, path), root)])
+            command.extend(
+                ["--", os.path.relpath(self._resolve_path(root, path), root)]
+            )
         output, truncated = self._run_git(root, command)
-        return {"log": output or "(no commits)", "truncated": truncated}, f"git log, last {count}" + (" (truncated)" if truncated else "")
+        return {
+            "log": output or "(no commits)",
+            "truncated": truncated,
+        }, f"git log, last {count}" + (" (truncated)" if truncated else "")
 
     @staticmethod
     def _run_git(root, arguments, *, max_chars=MAX_GIT_CHARS):
@@ -855,10 +932,21 @@ class ProjectToolsService:
         # Never prompt for credentials, never take optional locks and never
         # start a filesystem monitor: the call must stay read-only and quick.
         try:
-            environment = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+            environment = dict(
+                os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0"
+            )
             code, data, byte_limited = run_bounded_command(
-                ["git", "--no-pager", "-c", "core.fsmonitor=false", "-C", root, *arguments],
-                max_bytes=(max_chars + 1) * 4, timeout=GIT_TIMEOUT_S,
+                [
+                    "git",
+                    "--no-pager",
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    root,
+                    *arguments,
+                ],
+                max_bytes=(max_chars + 1) * 4,
+                timeout=GIT_TIMEOUT_S,
                 env=environment,
             )
         except FileNotFoundError as error:

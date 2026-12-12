@@ -223,10 +223,7 @@ if __name__ == "__main__":
     launcher_path.write_text(script, encoding="utf-8")
     # Add owner read, write and execute permission to the file mode.
     launcher_path.chmod(
-        launcher_path.stat().st_mode
-        | stat.S_IRUSR
-        | stat.S_IWUSR
-        | stat.S_IXUSR
+        launcher_path.stat().st_mode | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
     )
 
 
@@ -281,9 +278,7 @@ def prepare_mcp_client_launch(
 
     # A private temporary folder per launch holds the config and launcher.
     resolved_working_dir = _normalize_working_dir(working_dir)
-    launch_dir = Path(
-        tempfile.mkdtemp(prefix=f"spyder-ai-mcp-{normalized_client_id}-")
-    )
+    launch_dir = Path(tempfile.mkdtemp(prefix=f"spyder-ai-mcp-{normalized_client_id}-"))
     launcher_path = launch_dir / "launch_client.py"
 
     # Build the client's own command line and any config it reads.
@@ -371,9 +366,7 @@ def _build_client_command(
         # Codex: one inline config override, no file needed.
         override = build_codex_mcp_override(endpoint_url, name=server_name)
         args = [executable_path, "-c", override]
-        command_preview = (
-            f"{os.path.basename(executable_path)} -c {override}"
-        )
+        command_preview = f"{os.path.basename(executable_path)} -c {override}"
     else:
         # OpenCode: a config file named by OPENCODE_CONFIG, and the project
         # folder as its argument.
@@ -423,9 +416,7 @@ def _open_python_launcher_in_terminal(spec):
     """
     # Windows: a new console window that stays open after the client exits.
     if os.name == "nt":
-        cmd = (
-            f'start cmd.exe /K "{sys.executable}" "{spec.launcher_path}"'
-        )
+        cmd = f'start cmd.exe /K "{sys.executable}" "{spec.launcher_path}"'
         subprocess.Popen(cmd, cwd=spec.working_dir, shell=True)
         return
 

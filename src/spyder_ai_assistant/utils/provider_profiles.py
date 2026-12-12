@@ -13,7 +13,6 @@ import json
 import uuid
 from urllib.parse import urlsplit
 
-
 # Provider kinds: the local Ollama server and any OpenAI-compatible endpoint.
 PROVIDER_KIND_OLLAMA = "ollama"
 PROVIDER_KIND_OPENAI_COMPATIBLE = "openai_compatible"
@@ -203,7 +202,8 @@ def resolve_preferred_profile(profiles, profile_id=""):
     # Only enabled profiles with an endpoint can be used.
     normalized_profile_id = str(profile_id or "").strip()
     enabled_profiles = [
-        profile for profile in profiles
+        profile
+        for profile in profiles
         if profile.get("enabled") and profile.get("base_url")
     ]
     if not enabled_profiles:
@@ -267,8 +267,8 @@ def compatible_api_url(base_url):
         The URL ending in ``/v1``, without a trailing slash.
     """
     # Append ``/v1`` only when the person did not type it.
-    url = str(base_url or '').strip().rstrip('/')
-    return url if url.endswith('/v1') else f'{url}/v1'
+    url = str(base_url or "").strip().rstrip("/")
+    return url if url.endswith("/v1") else f"{url}/v1"
 
 
 # Hosts that normally serve an unauthenticated endpoint, so a missing API
@@ -370,7 +370,9 @@ def describe_base_url_problem(base_url):
     if lowered.endswith("/models") or CHAT_COMPLETIONS_PATH in lowered:
         # compatible_api_url appends /v1 and the client then requests
         # /models, so a full request path here is requested twice over.
-        return "Enter the endpoint root or its /v1 URL; the request path is added for you"
+        return (
+            "Enter the endpoint root or its /v1 URL; the request path is added for you"
+        )
     return ""
 
 

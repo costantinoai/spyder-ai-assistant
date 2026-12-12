@@ -194,10 +194,7 @@ class SessionHistoryDialog(QDialog):
         self.open_btn.clicked.connect(lambda: self._accept_action("open"))
         self.duplicate_btn.clicked.connect(lambda: self._accept_action("duplicate"))
         self.delete_btn.clicked.connect(self._confirm_delete)
-        for button in (
-                self.open_btn,
-                self.duplicate_btn,
-                self.delete_btn):
+        for button in (self.open_btn, self.duplicate_btn, self.delete_btn):
             button_layout.addWidget(button)
         # Close sits on the far right, apart from the session actions.
         button_layout.addStretch()
@@ -290,13 +287,14 @@ class SessionHistoryDialog(QDialog):
             status_item = QTableWidgetItem("Open" if row.get("is_open") else "Saved")
             # Place the five cells in column order.
             for column, item in enumerate(
-                    (
-                        title_item,
-                        mode_item,
-                        updated_item,
-                        messages_item,
-                        status_item,
-                    )):
+                (
+                    title_item,
+                    mode_item,
+                    updated_item,
+                    messages_item,
+                    status_item,
+                )
+            ):
                 self.table.setItem(row_index, column, item)
 
         self.table.resizeColumnsToContents()
@@ -323,7 +321,9 @@ class SessionHistoryDialog(QDialog):
                 self.preview.setPlainText(
                     "No matching chat sessions are visible for the current filters."
                 )
-                self.preview_meta.setText("Adjust the search or filters to broaden the list.")
+                self.preview_meta.setText(
+                    "Adjust the search or filters to broaden the list."
+                )
             return
         # The metadata line, then the session's preview text.
         self.preview_meta.setText(

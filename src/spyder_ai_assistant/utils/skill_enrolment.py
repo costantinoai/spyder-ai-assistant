@@ -28,7 +28,6 @@ import os
 from spyder_ai_assistant.utils.chat_persistence import current_timestamp
 from spyder_ai_assistant.utils.skill_library import INSTALL_SOURCE_LABEL
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -208,9 +207,7 @@ def skill_key(record):
     """
     if not record:
         return ""
-    return str(
-        record.get("resolved_directory") or record.get("directory") or ""
-    )
+    return str(record.get("resolved_directory") or record.get("directory") or "")
 
 
 def is_auto_enrolled(record):

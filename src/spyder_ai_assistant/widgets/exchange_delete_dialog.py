@@ -161,7 +161,9 @@ class ExchangeDeleteDialog(QDialog):
         # Delete needs a selected exchange; without one the preview says why.
         self.delete_btn.setEnabled(has_row)
         if not has_row:
-            self.preview.setPlainText("No deletable exchanges are available in this tab.")
+            self.preview.setPlainText(
+                "No deletable exchanges are available in this tab."
+            )
             return
         self.preview.setPlainText(row.get("preview", ""))
 

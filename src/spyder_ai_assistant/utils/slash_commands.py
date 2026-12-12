@@ -25,7 +25,6 @@ import logging
 
 from spyder_ai_assistant.utils.prompt_library import list_chat_prompt_presets
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -148,6 +147,7 @@ def command_values(command):
 
 # --- Token parsing ---------------------------------------------------------
 
+
 def resolve_slash_token(text, cursor_position=None):
     """Return the live ``/`` token in the input, or None when there is none.
 
@@ -188,8 +188,8 @@ def resolve_slash_token(text, cursor_position=None):
         return None
 
     # The name is the token without its slash; the rest is argument text.
-    name = token[len(SLASH_PREFIX):]
-    remainder = stripped[len(token):].strip()
+    name = token[len(SLASH_PREFIX) :]
+    remainder = stripped[len(token) :].strip()
 
     return {
         "token": token,
@@ -202,6 +202,7 @@ def resolve_slash_token(text, cursor_position=None):
 
 
 # --- Popup rows ------------------------------------------------------------
+
 
 def build_slash_entries(skills=(), commands=None):
     """Return the unfiltered popup rows.
@@ -275,6 +276,7 @@ def filter_slash_entries(entries, filter_text):
 
 
 # --- Submission ------------------------------------------------------------
+
 
 def resolve_slash_input(text, skills=(), commands=None):
     """Resolve one submitted input into a skill, a command, or neither.

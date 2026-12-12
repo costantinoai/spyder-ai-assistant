@@ -36,7 +36,6 @@ from qtpy.QtWidgets import (
 from spyder_ai_assistant.utils.ui_stylesheet import apply_dialog_theme
 from spyder_ai_assistant.utils.ui_tokens import MONO_FONT_CANDIDATES, resolve_font
 
-
 logger = logging.getLogger(__name__)
 
 

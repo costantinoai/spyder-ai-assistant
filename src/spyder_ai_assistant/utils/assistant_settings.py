@@ -37,7 +37,6 @@ from spyder_ai_assistant.utils.provider_profiles import (
 )
 from spyder_ai_assistant.utils.skill_library import DEFAULT_MAX_SKILL_BODY_CHARS
 
-
 # DEFAULT_OLLAMA_HOST is imported above from utils.constants and re-exported
 # here, so the callers that already import settings keep working.
 # Default models and inline completion behaviour.
@@ -107,9 +106,7 @@ DEFAULT_PROMPT_FIX = (
 DEFAULT_PROMPT_DOCSTRING = (
     "Add a docstring to this code from {filename}:\n\n```\n{code}\n```"
 )
-DEFAULT_PROMPT_ASK = (
-    "Regarding this code from {filename}:\n\n```\n{code}\n```\n\n"
-)
+DEFAULT_PROMPT_ASK = "Regarding this code from {filename}:\n\n```\n{code}\n```\n\n"
 DEFAULT_CHAT_FONT_FAMILY = "sans-serif"
 # Points, not pixels: Qt scales this by the screen DPI. Message bubbles carry
 # their own padding, which leaves the text less room, so the size is larger
@@ -548,7 +545,9 @@ def _normalize_provider_options(values):
         discover_local_servers=_normalize_bool(
             values.get("discover_local_servers", True), True
         ),
-        cli_agents_enabled=_normalize_bool(values.get("cli_agents_enabled", True), True),
+        cli_agents_enabled=_normalize_bool(
+            values.get("cli_agents_enabled", True), True
+        ),
         discovery_extra_urls=_normalize_string(values.get("discovery_extra_urls", "")),
     )
 
@@ -597,32 +596,22 @@ def _normalize_tool_options(values):
             *ASSISTANT_OPTION_RANGES["skill_max_body_chars"],
         ),
         skill_scripts_enabled=_normalize_bool(
-            values.get(
-                "skill_scripts_enabled", DEFAULT_SKILL_SCRIPTS_ENABLED
-            ),
+            values.get("skill_scripts_enabled", DEFAULT_SKILL_SCRIPTS_ENABLED),
             DEFAULT_SKILL_SCRIPTS_ENABLED,
         ),
         skill_script_timeout_s=bounded_int(
-            values.get(
-                "skill_script_timeout_s", DEFAULT_SKILL_SCRIPT_TIMEOUT_S
-            ),
+            values.get("skill_script_timeout_s", DEFAULT_SKILL_SCRIPT_TIMEOUT_S),
             DEFAULT_SKILL_SCRIPT_TIMEOUT_S,
             *ASSISTANT_OPTION_RANGES["skill_script_timeout_s"],
         ),
         skill_script_max_bytes=bounded_int(
-            values.get(
-                "skill_script_max_bytes", DEFAULT_SKILL_SCRIPT_MAX_BYTES
-            ),
+            values.get("skill_script_max_bytes", DEFAULT_SKILL_SCRIPT_MAX_BYTES),
             DEFAULT_SKILL_SCRIPT_MAX_BYTES,
             *ASSISTANT_OPTION_RANGES["skill_script_max_bytes"],
         ),
         # The embedded MCP server's address.
-        mcp_host=normalize_mcp_host(
-            values.get("mcp_host", DEFAULT_MCP_HOST)
-        ),
-        mcp_port=normalize_mcp_port(
-            values.get("mcp_port", DEFAULT_MCP_PORT)
-        ),
+        mcp_host=normalize_mcp_host(values.get("mcp_host", DEFAULT_MCP_HOST)),
+        mcp_port=normalize_mcp_port(values.get("mcp_port", DEFAULT_MCP_PORT)),
     )
 
 
@@ -1122,9 +1111,7 @@ class AssistantSettings:
         dict
             The options in ``COMPLETION_PROVIDER_OPTION_KEYS``.
         """
-        return {
-            key: getattr(self, key) for key in COMPLETION_PROVIDER_OPTION_KEYS
-        }
+        return {key: getattr(self, key) for key in COMPLETION_PROVIDER_OPTION_KEYS}
 
     def mcp_server_config(self):
         """Return the embedded MCP server configuration snapshot.

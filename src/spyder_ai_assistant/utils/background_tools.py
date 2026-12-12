@@ -84,7 +84,9 @@ class BackgroundToolExecutor(QObject):
         except queue.Full:
             # Queue full: forget the callback and tell the caller to retry.
             self._callbacks.pop(token)
-            raise RuntimeError("Background tools are busy. Try again shortly.") from None
+            raise RuntimeError(
+                "Background tools are busy. Try again shortly."
+            ) from None
         return token
 
     @staticmethod

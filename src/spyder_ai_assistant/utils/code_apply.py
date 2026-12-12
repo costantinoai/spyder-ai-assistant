@@ -9,7 +9,6 @@ import re
 
 from spyder_ai_assistant.utils.text_positions import python_index, utf16_length
 
-
 # Insert the code at the cursor, or replace the current selection with it.
 APPLY_MODE_INSERT = "insert"
 APPLY_MODE_REPLACE = "replace"
@@ -89,7 +88,9 @@ def find_definition_span(document_text, code):
         module = ast.parse(document_text or "")
     except SyntaxError:
         return None
-    wanted = (ast.FunctionDef, ast.AsyncFunctionDef) if kind == "def" else (ast.ClassDef,)
+    wanted = (
+        (ast.FunctionDef, ast.AsyncFunctionDef) if kind == "def" else (ast.ClassDef,)
+    )
     # Only a top-level definition of the same kind and name is a match.
     for node in module.body:
         if not isinstance(node, wanted) or node.name != name:
@@ -115,7 +116,7 @@ def definition_node_span(document_text, node):
     # Text before the span and the span itself, in Qt units for the cursor.
     lines = (document_text or "").splitlines(keepends=True)
     before = "".join(lines[: first_line - 1])
-    block = "".join(lines[first_line - 1:last_line]).rstrip("\r\n")
+    block = "".join(lines[first_line - 1 : last_line]).rstrip("\r\n")
     return {
         "kind": kind,
         "name": node.name,
@@ -150,7 +151,9 @@ def enclosing_definition_span(document_text, line):
     return definition_node_span(document_text, best[1]) if best else None
 
 
-def _clamp_plan_positions(document_text, cursor_position, selection_start, selection_end):
+def _clamp_plan_positions(
+    document_text, cursor_position, selection_start, selection_end
+):
     """Clamp the cursor and selection into the document and order the selection.
 
     Parameters
@@ -197,9 +200,7 @@ def _plan_replace_selection(document_text, code, start_index, end_index):
         ``(updated_text, mode_label, note)``.
     """
     # Splice the code in place of the selected characters.
-    updated_text = (
-        document_text[:start_index] + code + document_text[end_index:]
-    )
+    updated_text = document_text[:start_index] + code + document_text[end_index:]
     mode_label = "Replace selection"
     note = "Apply the code by replacing the current editor selection."
     return updated_text, mode_label, note
@@ -264,9 +265,7 @@ def _plan_insert_at_cursor(document_text, code, cursor_index, requested_mode):
         ``(updated_text, mode_label, note)``.
     """
     # Splice the code in at the cursor.
-    updated_text = (
-        document_text[:cursor_index] + code + document_text[cursor_index:]
-    )
+    updated_text = document_text[:cursor_index] + code + document_text[cursor_index:]
     mode_label = "Insert at cursor"
     # Explain a fallback from a replace mode; otherwise describe the insert.
     if requested_mode == APPLY_MODE_REPLACE:
@@ -285,7 +284,12 @@ def _plan_insert_at_cursor(document_text, code, cursor_index, requested_mode):
 
 
 def _plan_for_mode(
-    document_text, code, requested_mode, definition, selection, selection_indexes,
+    document_text,
+    code,
+    requested_mode,
+    definition,
+    selection,
+    selection_indexes,
     cursor_index,
 ):
     """Apply the requested mode, or fall back to inserting at the cursor.
@@ -387,6 +391,7 @@ def build_code_apply_plan(
     cursor_index = python_index(document_text, cursor_position)
     start_index = python_index(document_text, selection_start)
     end_index = python_index(document_text, selection_end)
+    selection_text = document_text[start_index:end_index] if has_selection else ""
     # Look for the definition to replace only when that mode was asked for.
     definition = (
         find_definition_span(document_text, code)
@@ -397,8 +402,13 @@ def build_code_apply_plan(
     # Decide what the code replaces and build the updated text.
     effective_mode, replace_start, replace_end, updated_text, mode_label, note = (
         _plan_for_mode(
-            document_text, code, requested_mode, definition,
-            (selection_start, selection_end), (start_index, end_index), cursor_index,
+            document_text,
+            code,
+            requested_mode,
+            definition,
+            (selection_start, selection_end),
+            (start_index, end_index),
+            cursor_index,
         )
     )
 
@@ -415,20 +425,12 @@ def build_code_apply_plan(
         "cursor_position": cursor_position,
         "selection_start": selection_start,
         "selection_end": selection_end,
-        "selection_text": (
-            document_text[start_index:end_index] if has_selection else ""
-        ),
-        "selection_preview": preview_text(
-            document_text[start_index:end_index] if has_selection else ""
-        ),
+        "selection_text": selection_text,
+        "selection_preview": preview_text(selection_text),
         "code_preview": preview_text(code),
         "document_text": document_text,
         "updated_text": updated_text,
-        "diff_text": build_code_apply_diff(
-            document_text,
-            updated_text,
-            context_lines=context_lines,
-        ),
+        "diff_text": build_code_apply_diff(document_text, updated_text, context_lines),
         "line_delta": updated_text.count("\n") - document_text.count("\n"),
         "note": note,
     }
@@ -490,15 +492,17 @@ def split_into_hunks(before_text, after_text):
     for tag, before_from, before_to, after_from, after_to in matcher.get_opcodes():
         if tag == "equal":
             continue
-        hunks.append({
-            "index": len(hunks),
-            "before_start": before_from + 1,
-            "before_count": before_to - before_from,
-            "after_start": after_from + 1,
-            "after_count": after_to - after_from,
-            "before_lines": before_lines[before_from:before_to],
-            "after_lines": after_lines[after_from:after_to],
-        })
+        hunks.append(
+            {
+                "index": len(hunks),
+                "before_start": before_from + 1,
+                "before_count": before_to - before_from,
+                "after_start": after_from + 1,
+                "after_count": after_to - after_from,
+                "before_lines": before_lines[before_from:before_to],
+                "after_lines": after_lines[after_from:after_to],
+            }
+        )
     return hunks
 
 
@@ -519,7 +523,11 @@ def apply_hunks(before_text, hunks, accepted):
     for hunk in sorted(hunks, key=lambda item: item["before_start"]):
         start = hunk["before_start"] - 1
         end = start + hunk["before_count"]
-        if start < position or end > len(lines) or lines[start:end] != hunk["before_lines"]:
+        if (
+            start < position
+            or end > len(lines)
+            or lines[start:end] != hunk["before_lines"]
+        ):
             raise ValueError(
                 "Hunk %d does not match the text it is applied to." % hunk["index"]
             )
@@ -560,17 +568,19 @@ def format_hunk_review(before_text, hunks, accepted, context_lines=2):
         start = hunk["before_start"] - 1
         end = start + hunk["before_count"]
         state = "[x]" if hunk["index"] in accepted else "[ ]"
-        header = f"{state} Change {number} of {total} \u00b7 line {hunk['before_start']}"
+        header = (
+            f"{state} Change {number} of {total} \u00b7 line {hunk['before_start']}"
+        )
         if hunk["index"] not in accepted:
             header += " (rejected: stays as it is)"
         if output:
             output.append("")
         header_lines.append(len(output))
         output.append(header)
-        emit(" ", lines[max(0, start - context_lines):start])
+        emit(" ", lines[max(0, start - context_lines) : start])
         emit("-", hunk["before_lines"])
         emit("+", hunk["after_lines"])
-        emit(" ", lines[end:end + context_lines])
+        emit(" ", lines[end : end + context_lines])
     return "\n".join(output), header_lines
 
 
@@ -684,13 +694,18 @@ def apply_code_plan(editor, code, plan):
     cursor.beginEditBlock()
     try:
         # Replace the planned range, or insert at the planned cursor.
-        if plan.get("replace_start") is not None and plan.get("replace_end") is not None:
+        if (
+            plan.get("replace_start") is not None
+            and plan.get("replace_end") is not None
+        ):
             cursor.setPosition(int(plan["replace_start"]))
             cursor.setPosition(int(plan["replace_end"]), QTextCursor.KeepAnchor)
             # The definition span excludes its final newline, so drop one
             # from the code to keep the block boundary as it was.
             text = code
-            if plan.get("effective_mode") == APPLY_MODE_REPLACE_DEFINITION and code.endswith("\n"):
+            if plan.get(
+                "effective_mode"
+            ) == APPLY_MODE_REPLACE_DEFINITION and code.endswith("\n"):
                 text = code[:-1]
             cursor.insertText(text)
         else:

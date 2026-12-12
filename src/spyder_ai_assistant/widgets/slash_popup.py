@@ -51,7 +51,6 @@ from spyder_ai_assistant.utils.slash_commands import (
 )
 from spyder_ai_assistant.utils.mentions import MENTION_PREFIX, resolve_mention_token
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -248,8 +247,9 @@ class SlashPopupController(QObject):
     ``utils.slash_commands`` -- and the pane is large enough already.
     """
 
-    def __init__(self, chat_input, host, skills_provider=None, mention_provider=None,
-                 parent=None):
+    def __init__(
+        self, chat_input, host, skills_provider=None, mention_provider=None, parent=None
+    ):
         """Create the popup over ``host`` and wire it to the chat input.
 
         Parameters
@@ -464,7 +464,9 @@ class SlashPopupController(QObject):
         mention = f"{MENTION_PREFIX}{path} "
         self._applying = True
         try:
-            self._input.setPlainText(text[: token["start"]] + mention + text[token["end"]:])
+            self._input.setPlainText(
+                text[: token["start"]] + mention + text[token["end"] :]
+            )
             cursor = self._input.textCursor()
             cursor.setPosition(token["start"] + len(mention))
             self._input.setTextCursor(cursor)
@@ -509,7 +511,7 @@ class SlashPopupController(QObject):
                 self._input.setPlainText(replacement)
             else:
                 head = text[: token["start"]]
-                tail = text[token["end"]:]
+                tail = text[token["end"] :]
                 replacement = f"{head}{SLASH_PREFIX}{name}"
                 if not tail.startswith(" "):
                     replacement = f"{replacement} "
@@ -517,9 +519,7 @@ class SlashPopupController(QObject):
 
             # Caret after the name, ready for arguments.
             cursor = self._input.textCursor()
-            cursor.setPosition(
-                min(len(replacement), len(self._input.toPlainText()))
-            )
+            cursor.setPosition(min(len(replacement), len(self._input.toPlainText())))
             self._input.setTextCursor(cursor)
         finally:
             self._applying = False

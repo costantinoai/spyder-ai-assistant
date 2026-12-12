@@ -7,7 +7,6 @@ model prioritizes.
 
 from __future__ import annotations
 
-
 # Mode used for new chats and for any unknown or invalid stored mode.
 DEFAULT_CHAT_PROMPT_PRESET = "coding"
 

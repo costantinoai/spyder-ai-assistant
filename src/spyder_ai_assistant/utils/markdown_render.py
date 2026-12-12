@@ -43,8 +43,7 @@ _HIGHLIGHT_CACHE_MAX = 256
 def escape_html(text):
     """Escape HTML special characters to prevent rendering issues."""
     return (
-        text
-        .replace("&", "&amp;")
+        text.replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace('"', "&quot;")
@@ -74,8 +73,7 @@ _URL_CHAR = r"(?:(?!&lt;|&gt;|&quot;)[^\s()\x00\x01])"
 # copy://) or point at a local file. One level of balanced brackets is allowed
 # in the URL, as in https://en.wikipedia.org/wiki/Python_(language).
 _MARKDOWN_LINK_RE = re.compile(
-    r"\[([^\[\]\n]+)\]"
-    rf"\((https?://{_URL_CHAR}*(?:\({_URL_CHAR}*\){_URL_CHAR}*)*)\)"
+    r"\[([^\[\]\n]+)\]" rf"\((https?://{_URL_CHAR}*(?:\({_URL_CHAR}*\){_URL_CHAR}*)*)\)"
 )
 _BARE_URL_RE = re.compile(r"https?://(?:(?!&lt;|&gt;|&quot;|\s|\x00|\x01).)+")
 _LINK_TOKEN_RE = re.compile(r"\x01(\d+)\x01")
@@ -118,8 +116,7 @@ def unescape_html(text):
     the original code, not HTML entities.
     """
     return (
-        text
-        .replace("&quot;", '"')
+        text.replace("&quot;", '"')
         .replace("&gt;", ">")
         .replace("&lt;", "<")
         .replace("&amp;", "&")
@@ -141,7 +138,7 @@ def trim_before_block(output_lines):
         output_lines.pop()
     # The text line above the block: drop its own trailing line break.
     if output_lines and output_lines[-1].endswith("<br>"):
-        output_lines[-1] = output_lines[-1][:-len("<br>")]
+        output_lines[-1] = output_lines[-1][: -len("<br>")]
 
 
 def is_list_item(stripped_line):
@@ -310,11 +307,17 @@ class MarkdownRenderer:
         renderer.update(theme=new_theme)
     """
 
-    def __init__(self, theme, *, code_font_family=ASSISTANT_CONF_DEFAULTS["code_font_family"],
-                 code_font_size=ASSISTANT_CONF_DEFAULTS["code_font_size"],
-                 pygments_style_dark=ASSISTANT_CONF_DEFAULTS["pygments_style_dark"],
-                 pygments_style_light=ASSISTANT_CONF_DEFAULTS["pygments_style_light"], is_dark=False,
-                 highlight_cache_max=_HIGHLIGHT_CACHE_MAX):
+    def __init__(
+        self,
+        theme,
+        *,
+        code_font_family=ASSISTANT_CONF_DEFAULTS["code_font_family"],
+        code_font_size=ASSISTANT_CONF_DEFAULTS["code_font_size"],
+        pygments_style_dark=ASSISTANT_CONF_DEFAULTS["pygments_style_dark"],
+        pygments_style_light=ASSISTANT_CONF_DEFAULTS["pygments_style_light"],
+        is_dark=False,
+        highlight_cache_max=_HIGHLIGHT_CACHE_MAX,
+    ):
         """Store the appearance configuration the pipeline renders with.
 
         Args:
@@ -344,9 +347,16 @@ class MarkdownRenderer:
 
     # --- Configuration ---
 
-    def update(self, *, theme=None, code_font_family=None,
-               code_font_size=None, pygments_style_dark=None,
-               pygments_style_light=None, is_dark=None):
+    def update(
+        self,
+        *,
+        theme=None,
+        code_font_family=None,
+        code_font_size=None,
+        pygments_style_dark=None,
+        pygments_style_light=None,
+        is_dark=None,
+    ):
         """Apply the appearance values that were provided, leaving the rest.
 
         ``None`` means "not provided" for every key, which is what makes
@@ -515,8 +525,9 @@ class MarkdownRenderer:
             flags=re.DOTALL,
         )
 
-    def _protect_fenced_block(self, match, protected_blocks, with_actions,
-                              complete=True):
+    def _protect_fenced_block(
+        self, match, protected_blocks, with_actions, complete=True
+    ):
         """Replace one fenced code block with a placeholder.
 
         Renders the block to HTML (with Pygments highlighting if a
@@ -586,13 +597,13 @@ class MarkdownRenderer:
         # ellipsis either; these are controls, not menu items.
         link_color = self.theme["link_color"]
         action_style = (
-            f'color:{link_color}; font-size:'
-            f'{max(7, self.code_font_size - 1)}pt; font-weight:600;'
-            ' text-decoration:none;'
+            f"color:{link_color}; font-size:"
+            f"{max(7, self.code_font_size - 1)}pt; font-weight:600;"
+            " text-decoration:none;"
         )
         return (
             f'<a href="copy://{index}" style="{action_style}">Copy</a>'
-            f'&nbsp;&nbsp;&nbsp;&nbsp;'
+            f"&nbsp;&nbsp;&nbsp;&nbsp;"
             f'<a href="apply://{index}" style="{action_style}">Apply</a>'
         )
 
@@ -623,10 +634,10 @@ class MarkdownRenderer:
             code_content = match.group(1)
             code_html = (
                 f'<code style="background-color:{ic_bg}; color:{ic_text};'
-                f' padding:1px 4px;'
-                f' font-family:{self.code_font_family},monospace;'
+                f" padding:1px 4px;"
+                f" font-family:{self.code_font_family},monospace;"
                 f' font-size:{self.code_font_size}pt;">'
-                f'{code_content}</code>'
+                f"{code_content}</code>"
             )
             placeholder = f"\x00INLINECODE{len(protected_blocks)}\x00"
             protected_blocks.append(code_html)
@@ -661,9 +672,7 @@ class MarkdownRenderer:
         if state.in_table:
             state.output_lines.append("</table>")
         if state.list_indent_stack:
-            state.output_lines.append(
-                close_list_stack(state.list_indent_stack)
-            )
+            state.output_lines.append(close_list_stack(state.list_indent_stack))
         return state.output_lines
 
     def _render_block_line(self, line, state):
@@ -746,8 +755,11 @@ class MarkdownRenderer:
             state: The shared ``_BlockState``.
         """
         # Close blockquote if the current line is not a blockquote line
-        if (state.in_blockquote and not stripped.startswith("&gt; ")
-                and stripped != "&gt;"):
+        if (
+            state.in_blockquote
+            and not stripped.startswith("&gt; ")
+            and stripped != "&gt;"
+        ):
             state.output_lines.append("</td></tr></table>")
             state.in_blockquote = False
 
@@ -759,8 +771,7 @@ class MarkdownRenderer:
 
         # Close lists if the current line is not a list item and not blank
         # (blank lines inside lists are allowed for spacing)
-        if (state.list_indent_stack and stripped
-                and not is_list_item(stripped)):
+        if state.list_indent_stack and stripped and not is_list_item(stripped):
             # Close all nested list levels
             state.output_lines.append(close_list_stack(state.list_indent_stack))
             state.list_indent_stack.clear()
@@ -820,7 +831,7 @@ class MarkdownRenderer:
         output_lines.append(
             f'<p style="margin-top:12px; margin-bottom:4px;'
             f' font-size:{font_size}; font-weight:bold;">'
-            f'{heading_text}</p>'
+            f"{heading_text}</p>"
         )
 
     def _render_blockquote_line(self, stripped, state):
@@ -851,7 +862,7 @@ class MarkdownRenderer:
                 f' color:{self.theme["blockquote_text"]};'
                 f' border-left:3px solid {self.theme["blockquote_border"]};'
                 f' padding:4px 8px; font-style:italic;">'
-                f'{quote_content}'
+                f"{quote_content}"
             )
         else:
             # Continue the existing blockquote with a line break
@@ -888,7 +899,7 @@ class MarkdownRenderer:
             return
 
         # Render cells: header row (index 0) uses <th>, data uses <td>
-        is_header = (state.table_row_index == 0)
+        is_header = state.table_row_index == 0
         cell_tag = "th" if is_header else "td"
         cell_bg = self.theme["table_header_bg"] if is_header else "transparent"
         tbl_border = self.theme["table_border"]
@@ -900,7 +911,7 @@ class MarkdownRenderer:
             row_html += (
                 f'<{cell_tag} style="border:1px solid {tbl_border};'
                 f' padding:4px 8px; background-color:{cell_bg};">'
-                f'{cell_content}</{cell_tag}>'
+                f"{cell_content}</{cell_tag}>"
             )
         row_html += "</tr>"
         state.output_lines.append(row_html)
@@ -978,11 +989,11 @@ class MarkdownRenderer:
         block = (
             f'<pre style="background-color:{t["code_block_bg"]};{color}'
             f' margin:6px 0{" 0 0" if actions else ""};'
-            f' font-family:{self.code_font_family},monospace;'
-            f' font-size:{self.code_font_size}pt;'
-            f' padding:8px 12px; white-space:pre-wrap;'
+            f" font-family:{self.code_font_family},monospace;"
+            f" font-size:{self.code_font_size}pt;"
+            f" padding:8px 12px; white-space:pre-wrap;"
             f' word-wrap:break-word;">'
-            f'{self.code_header_html(lang)}{body}</pre>'
+            f"{self.code_header_html(lang)}{body}</pre>"
         )
         if not actions:
             return block
@@ -1022,7 +1033,7 @@ class MarkdownRenderer:
             # transcript tests look for it verbatim.
             parts.append(
                 f'<span style="color:{t["lang_label"]}; font-size:{size}pt;">'
-                f'{lang}</span>'
+                f"{lang}</span>"
             )
         if actions:
             parts.append(actions)
@@ -1071,9 +1082,7 @@ class MarkdownRenderer:
         # Requires word boundary or start/end to avoid matching snake_case
         # variable names. The lookbehind/lookahead ensure underscores
         # are at word boundaries, not mid-identifier.
-        text = re.sub(
-            r"(?<!\w)_([^_]+?)_(?!\w)", r"<i>\1</i>", text
-        )
+        text = re.sub(r"(?<!\w)_([^_]+?)_(?!\w)", r"<i>\1</i>", text)
 
         # Strikethrough: ~~text~~ -> <s>text</s>
         # Note: Qt's QTextEdit supports <s> for strikethrough but NOT <del>.
@@ -1168,8 +1177,11 @@ class MarkdownRenderer:
         # light Pygments style on a dark card is unreadable. The style is
         # part of the cache key, so a theme change cannot serve stale
         # colours.
-        style = (self.pygments_style_dark if self.code_card_is_dark()
-                 else self.pygments_style_light)
+        style = (
+            self.pygments_style_dark
+            if self.code_card_is_dark()
+            else self.pygments_style_light
+        )
         key = (language, style, code)
         if cache and key in self._highlight_cache:
             self._highlight_cache.move_to_end(key)
@@ -1185,9 +1197,7 @@ class MarkdownRenderer:
             # nowrap=True gives us just the highlighted <span> elements
             # without wrapping <div>/<pre> — we provide our own <pre> wrapper
             # for consistent styling with our message bubbles.
-            formatter = HtmlFormatter(
-                style=style, noclasses=True, nowrap=True
-            )
+            formatter = HtmlFormatter(style=style, noclasses=True, nowrap=True)
             result = highlight(code, lexer, formatter)
         except Exception:
             # Unknown language or Pygments error — fall back to plain text.

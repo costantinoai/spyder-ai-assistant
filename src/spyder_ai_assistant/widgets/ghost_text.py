@@ -462,8 +462,9 @@ class GhostTextManager:
         editor.textChanged.connect(self._schedule_idle_completion)
         editor.verticalScrollBar().sliderPressed.connect(self.pause_for_scroll)
 
-    def _create_completion_timers(self, editor, idle_completion_delay_ms,
-                                  post_accept_completion_delay_ms):
+    def _create_completion_timers(
+        self, editor, idle_completion_delay_ms, post_accept_completion_delay_ms
+    ):
         """Create the single-shot timers of the automatic suggestions.
 
         Parameters
@@ -486,9 +487,7 @@ class GhostTextManager:
         self._idle_completion_timer = QTimer(editor)
         self._idle_completion_timer.setSingleShot(True)
         self._idle_completion_timer.setInterval(self._idle_completion_delay_ms)
-        self._idle_completion_timer.timeout.connect(
-            self._request_idle_completion
-        )
+        self._idle_completion_timer.timeout.connect(self._request_idle_completion)
         # Post-accept timer: asks for the next suggestion soon after one is
         # accepted, so the person can keep going with Tab.
         self._post_accept_completion_timer = QTimer(editor)
@@ -591,15 +590,15 @@ class GhostTextManager:
         """
         if idle_ms is not None:
             self._idle_completion_delay_ms = bounded_int(
-                idle_ms, ASSISTANT_CONF_DEFAULTS["idle_completion_delay_ms"],
+                idle_ms,
+                ASSISTANT_CONF_DEFAULTS["idle_completion_delay_ms"],
                 *ASSISTANT_OPTION_RANGES["idle_completion_delay_ms"],
             )
-            self._idle_completion_timer.setInterval(
-                self._idle_completion_delay_ms
-            )
+            self._idle_completion_timer.setInterval(self._idle_completion_delay_ms)
         if post_accept_ms is not None:
             self._post_accept_completion_delay_ms = bounded_int(
-                post_accept_ms, ASSISTANT_CONF_DEFAULTS["post_accept_completion_delay_ms"],
+                post_accept_ms,
+                ASSISTANT_CONF_DEFAULTS["post_accept_completion_delay_ms"],
                 *ASSISTANT_OPTION_RANGES["post_accept_completion_delay_ms"],
             )
             self._post_accept_completion_timer.setInterval(
@@ -701,8 +700,14 @@ class GhostTextManager:
         cursor = self._editor.textCursor()
         original_pos = cursor.position()
         insert_offset = int(self._target.get("insert_offset", original_pos))
-        insert_offset = max(0, min(insert_offset, self._editor.document().characterCount() - 1))
-        restore_pos = original_pos + utf16_length(text) if insert_offset <= original_pos else original_pos
+        insert_offset = max(
+            0, min(insert_offset, self._editor.document().characterCount() - 1)
+        )
+        restore_pos = (
+            original_pos + utf16_length(text)
+            if insert_offset <= original_pos
+            else original_pos
+        )
         insert_cursor = QTextCursor(self._editor.document())
         insert_cursor.setPosition(insert_offset)
         ghost_format = self._build_ghost_text_format()
@@ -758,7 +763,9 @@ class GhostTextManager:
         except Exception:
             popup_focus = False
         if popup_focus or self._completion_popup_visible():
-            logger.info("Editor focus moved to the native completion popup; ghost text not paused")
+            logger.info(
+                "Editor focus moved to the native completion popup; ghost text not paused"
+            )
             return
         self.pause_suggestions("focus_loss")
 
@@ -792,6 +799,32 @@ class GhostTextManager:
         self.clear(reason=reason)
         scrollbar.setValue(position)
 
+    def _restore_cursor_after_clear(self, display_cursor_offset):
+        """Put the caret back at its position from before the ghost text.
+
+        Parameters
+        ----------
+        display_cursor_offset : int
+            The caret position to restore; negative means there is none.
+        """
+        if display_cursor_offset < 0:
+            return
+        # Clamp into the document: the text may have changed meanwhile.
+        try:
+            cursor = self._editor.textCursor()
+            cursor.setPosition(
+                max(
+                    0,
+                    min(
+                        display_cursor_offset,
+                        self._editor.document().characterCount() - 1,
+                    ),
+                )
+            )
+            self._editor.setTextCursor(cursor)
+        except Exception:
+            pass
+
     def clear(self, reason="unknown", record_event=True):
         """Remove the ghost text from the document.
 
@@ -822,6 +855,7 @@ class GhostTextManager:
         dismissed_target = dict(self._target) if self._target else None
         self._target = None
         display_cursor_offset = self._display_cursor_offset
+        insert_offset = self._insert_offset
         self._ghost_start = -1
         self._ghost_end = -1
         self._insert_offset = -1
@@ -836,19 +870,12 @@ class GhostTextManager:
         logger.info(
             "Ghost text cleared: reason=%s insert_offset=%s display_offset=%s",
             reason,
-            self._insert_offset,
+            insert_offset,
             display_cursor_offset,
         )
 
-        if display_cursor_offset >= 0:
-            try:
-                cursor = self._editor.textCursor()
-                cursor.setPosition(
-                    max(0, min(display_cursor_offset, self._editor.document().characterCount() - 1))
-                )
-                self._editor.setTextCursor(cursor)
-            except Exception:
-                pass
+        # Put the caret back where the user had it before the ghost text.
+        self._restore_cursor_after_clear(display_cursor_offset)
 
         # Remove our ghost extra selection. After undo the text is gone,
         # so the selection is invalid. Rebuild without it.
@@ -963,7 +990,7 @@ class GhostTextManager:
 
         # Remember the suggestion, then turn the typed part into real text.
         full_text = self._ghost_text
-        remainder = full_text[len(text):]
+        remainder = full_text[len(text) :]
         insert_offset = self._insert_offset
         display_offset = self._display_cursor_offset
 
@@ -1183,7 +1210,8 @@ class GhostTextManager:
             # extra selections do not use that combination.
             existing = self._editor.extraSelections()
             filtered = [
-                s for s in existing
+                s
+                for s in existing
                 if not (
                     s.format.fontItalic()
                     and s.format.underlineStyle() == QTextCharFormat.DotLine
@@ -1330,7 +1358,11 @@ class GhostTextManager:
         self.request_completion(source="post_accept")
         # The backup idle timer below would re-arm the automatic path, so
         # it is skipped in manual-only mode along with everything else.
-        if not self._manual_only and not self._ghost_active and self._editor_has_focus():
+        if (
+            not self._manual_only
+            and not self._ghost_active
+            and self._editor_has_focus()
+        ):
             self._idle_completion_timer.start()
             logger.info(
                 "Scheduled backup idle AI completion after post-accept request (%dms)",
@@ -1398,9 +1430,7 @@ class GhostTextManager:
         self._post_accept_pending = False
 
         try:
-            self._editor.cursorPositionChanged.disconnect(
-                self._on_cursor_moved
-            )
+            self._editor.cursorPositionChanged.disconnect(self._on_cursor_moved)
         except (RuntimeError, TypeError):
             pass  # Already disconnected or editor destroyed
 
@@ -1421,9 +1451,7 @@ class GhostTextManager:
         # Remove the completion popup watcher
         if self._popup_watcher is not None:
             try:
-                self._editor.completion_widget.removeEventFilter(
-                    self._popup_watcher
-                )
+                self._editor.completion_widget.removeEventFilter(self._popup_watcher)
             except (RuntimeError, TypeError, AttributeError):
                 pass
 
@@ -1433,14 +1461,18 @@ class GhostTextManager:
             return False
 
         full_text = self._ghost_text
-        remainder = full_text[len(accepted_text):]
+        remainder = full_text[len(accepted_text) :]
         insert_offset = self._insert_offset
         display_offset = self._display_cursor_offset
 
         self.clear(reason="accepted", record_event=False)
         self._insert_real_text(accepted_text, insert_offset, display_offset)
         new_display_offset = display_offset
-        if insert_offset >= 0 and display_offset >= 0 and insert_offset <= display_offset:
+        if (
+            insert_offset >= 0
+            and display_offset >= 0
+            and insert_offset <= display_offset
+        ):
             new_display_offset = display_offset + utf16_length(accepted_text)
         elif display_offset < 0:
             new_display_offset = self._editor.textCursor().position()
@@ -1499,9 +1531,7 @@ class GhostTextManager:
             return text
 
         if text[index].isalnum() or text[index] == "_":
-            while index < length and (
-                text[index].isalnum() or text[index] == "_"
-            ):
+            while index < length and (text[index].isalnum() or text[index] == "_"):
                 index += 1
         else:
             while index < length and (
@@ -1525,7 +1555,7 @@ class GhostTextManager:
         newline_index = text.find("\n")
         if newline_index == -1:
             return text
-        return text[:newline_index + 1]
+        return text[: newline_index + 1]
 
     def _emit_lifecycle_event(self, event_name, **payload):
         """Send one lifecycle event to the optional observer callback."""
@@ -1574,7 +1604,9 @@ class GhostTextManager:
         if insert_at <= restore_offset:
             restore_offset += utf16_length(text)
         cursor = self._editor.textCursor()
-        cursor.setPosition(max(0, min(restore_offset, self._editor.document().characterCount() - 1)))
+        cursor.setPosition(
+            max(0, min(restore_offset, self._editor.document().characterCount() - 1))
+        )
         self._editor.setTextCursor(cursor)
 
     def _completion_popup_visible(self, manual_only=False):

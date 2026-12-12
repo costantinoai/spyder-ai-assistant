@@ -108,9 +108,9 @@ def _build_chat_exchanges(messages):
     # Keep only user and assistant messages; system or tool entries are not
     # part of the visible turns.
     normalized = [
-        message for message in list(messages or [])
-        if isinstance(message, dict)
-        and message.get("role") in {"user", "assistant"}
+        message
+        for message in list(messages or [])
+        if isinstance(message, dict) and message.get("role") in {"user", "assistant"}
     ]
 
     # Scan the messages once, grouping each user message with the reply
@@ -127,10 +127,7 @@ def _build_chat_exchanges(messages):
             # only when it comes from the assistant.
             user_content = message.get("content", "")
             index += 1
-            if (
-                index < len(normalized)
-                and normalized[index].get("role") == "assistant"
-            ):
+            if index < len(normalized) and normalized[index].get("role") == "assistant":
                 assistant_content = normalized[index].get("content", "")
                 index += 1
         else:

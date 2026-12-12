@@ -939,13 +939,15 @@ def pane_stylesheet(tokens: UiTokens):
         The complete QSS for ``ChatWidget``.
     """
     # The pane ground first, then each region's rules in a fixed order.
-    return "".join((
-        f"ChatWidget {{ background: {tokens.pane}; }}",
-        transcript_qss(tokens),
-        input_qss(tokens),
-        buttons_qss(tokens),
-        combo_qss(tokens),
-        tabs_qss(tokens),
-        labels_qss(tokens),
-        slash_popup_qss(tokens),
-    ))
+    return "".join(
+        (
+            f"ChatWidget {{ background: {tokens.pane}; }}",
+            transcript_qss(tokens),
+            input_qss(tokens),
+            buttons_qss(tokens),
+            combo_qss(tokens),
+            tabs_qss(tokens),
+            labels_qss(tokens),
+            slash_popup_qss(tokens),
+        )
+    )

@@ -24,7 +24,10 @@ from spyder_ai_assistant.utils.provider_profiles import (
 
 from spyder_ai_assistant.backend import cli_providers
 from spyder_ai_assistant.backend.client import OllamaClient
-from spyder_ai_assistant.backend.provider_base import BaseChatProvider, ChatProviderModel
+from spyder_ai_assistant.backend.provider_base import (
+    BaseChatProvider,
+    ChatProviderModel,
+)
 from spyder_ai_assistant.backend.discovery import (
     candidate_urls,
     discover_servers,
@@ -718,7 +721,8 @@ class ChatProviderRegistry:
                 profile.get("base_url", ""),
                 api_key=profile.get("api_key", ""),
                 provider_id=provider_id,
-                provider_label=profile.get("label", "") or DEFAULT_COMPATIBLE_PROFILE_LABEL,
+                provider_label=profile.get("label", "")
+                or DEFAULT_COMPATIBLE_PROFILE_LABEL,
                 profile_id=profile.get("profile_id", ""),
                 enabled=profile.get("enabled", True),
             )

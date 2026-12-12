@@ -35,7 +35,6 @@ from spyder_ai_assistant.utils.skill_library import (
     load_skill_record,
 )
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -189,9 +188,7 @@ class SkillController(QObject):
         # Spyder project, which is GUI state. The scan that follows is plain
         # filesystem work and does not care which thread it runs on.
         roots = self._resolve_roots()
-        logger.info(
-            "Scanning %d skill roots (%s)", len(roots), reason
-        )
+        logger.info("Scanning %d skill roots (%s)", len(roots), reason)
 
         if self._executor is None:
             self._apply_scan_result(_scan_skills(roots))

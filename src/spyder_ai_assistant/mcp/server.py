@@ -286,11 +286,7 @@ class SpyderMCPServer:
         if thread is not None and thread.is_alive():
             thread.join(timeout=SERVER_STOP_TIMEOUT_SECS)
 
-        if (
-            thread is not None
-            and thread.is_alive()
-            and server is not None
-        ):
+        if thread is not None and thread.is_alive() and server is not None:
             server.force_exit = True
             thread.join(timeout=1.0)
 
@@ -337,8 +333,9 @@ class SpyderMCPServer:
         bool
             True between a stop request and the thread's end.
         """
-        return bool(self._stop_requested.is_set() and self._thread
-                    and self._thread.is_alive())
+        return bool(
+            self._stop_requested.is_set() and self._thread and self._thread.is_alive()
+        )
 
     def _get_dependency_error(self):
         """Return the import error of the first missing web dependency.
@@ -402,9 +399,11 @@ class SpyderMCPServer:
         startup_task = asyncio.create_task(self._watch_startup(server))
         try:
             await server.serve()
-            if (not getattr(server, "started", False)
-                    and self._startup_error is None
-                    and not self._stop_requested.is_set()):
+            if (
+                not getattr(server, "started", False)
+                and self._startup_error is None
+                and not self._stop_requested.is_set()
+            ):
                 self._startup_error = RuntimeError(
                     "Uvicorn exited before the MCP server became ready."
                 )
@@ -520,14 +519,17 @@ class SpyderMCPServer:
 
         def tool(function):
             """Keep blocking bridge/I/O work off the transport event loop."""
+
             # ``wraps`` keeps the function's name, signature and docstring,
             # which FastMCP turns into the tool's name, schema and text.
             @wraps(function)
             async def run_off_event_loop(**kwargs):
                 """Run the tool on a worker thread and await its result."""
                 return await anyio.to_thread.run_sync(
-                    partial(function, **kwargs), limiter=limiter,
+                    partial(function, **kwargs),
+                    limiter=limiter,
                 )
+
             return mcp.tool()(run_off_event_loop)
 
         return tool
@@ -540,6 +542,7 @@ class SpyderMCPServer:
         tool : callable
             The decorator from :meth:`_make_tool_decorator`.
         """
+
         @tool
         def get_current_file() -> dict[str, Any]:
             """Get the active Spyder editor file, full content, cursor, and selection."""
@@ -556,24 +559,43 @@ class SpyderMCPServer:
             return self._bridge.get_project_tree()
 
     def _register_project_tools(self, tool):
-        """Register the read-only project file and git tools.
+        """Register the read-only project file and git tools, in that order.
 
         Parameters
         ----------
         tool : callable
             The decorator from :meth:`_make_tool_decorator`.
         """
-        @tool
-        def list_project_files(subdir: str = "", glob: str = "",
-                               max_entries: int = 300) -> dict[str, Any]:
-            """List files under the Spyder project root (bounded, skips caches/VCS dirs)."""
-            return self._normalize_runtime_result(self._bridge.execute_project_request(
-                TOOL_PROJECT_LIST_FILES, subdir=subdir, glob=glob, max_entries=max_entries,
-            ))
+        self._register_project_file_tools(tool)
+        self._register_git_tools(tool)
+
+    def _register_project_file_tools(self, tool):
+        """Register the tools that list, read and search project files.
+
+        Parameters
+        ----------
+        tool : callable
+            The decorator from :meth:`_make_tool_decorator`.
+        """
 
         @tool
-        def read_project_file(path: str, start_line: int = 1, end_line: int = 0,
-                              max_chars: int = 20000) -> dict[str, Any]:
+        def list_project_files(
+            subdir: str = "", glob: str = "", max_entries: int = 300
+        ) -> dict[str, Any]:
+            """List files under the Spyder project root (bounded, skips caches/VCS dirs)."""
+            return self._normalize_runtime_result(
+                self._bridge.execute_project_request(
+                    TOOL_PROJECT_LIST_FILES,
+                    subdir=subdir,
+                    glob=glob,
+                    max_entries=max_entries,
+                )
+            )
+
+        @tool
+        def read_project_file(
+            path: str, start_line: int = 1, end_line: int = 0, max_chars: int = 20000
+        ) -> dict[str, Any]:
             """Read one text file under the Spyder project root (relative path, optional line range)."""
             # end_line 0 means "to the end of the file", so it is left out.
             args = {"path": path, "start_line": start_line, "max_chars": max_chars}
@@ -584,12 +606,27 @@ class SpyderMCPServer:
             )
 
         @tool
-        def search_project(pattern: str, glob: str = "",
-                           max_results: int = 50) -> dict[str, Any]:
+        def search_project(
+            pattern: str, glob: str = "", max_results: int = 50
+        ) -> dict[str, Any]:
             """Regex-search text files under the Spyder project root."""
-            return self._normalize_runtime_result(self._bridge.execute_project_request(
-                TOOL_PROJECT_SEARCH, pattern=pattern, glob=glob, max_results=max_results,
-            ))
+            return self._normalize_runtime_result(
+                self._bridge.execute_project_request(
+                    TOOL_PROJECT_SEARCH,
+                    pattern=pattern,
+                    glob=glob,
+                    max_results=max_results,
+                )
+            )
+
+    def _register_git_tools(self, tool):
+        """Register the read-only git tools (status, diff, log).
+
+        Parameters
+        ----------
+        tool : callable
+            The decorator from :meth:`_make_tool_decorator`.
+        """
 
         @tool
         def git_status() -> dict[str, Any]:
@@ -599,19 +636,29 @@ class SpyderMCPServer:
             )
 
         @tool
-        def git_diff(path: str = "", staged: bool = False,
-                     max_chars: int = 20000) -> dict[str, Any]:
+        def git_diff(
+            path: str = "", staged: bool = False, max_chars: int = 20000
+        ) -> dict[str, Any]:
             """Uncommitted (or staged) git diff of the Spyder project, optionally for one path."""
-            return self._normalize_runtime_result(self._bridge.execute_project_request(
-                TOOL_GIT_DIFF, path=path, staged=staged, max_chars=max_chars,
-            ))
+            return self._normalize_runtime_result(
+                self._bridge.execute_project_request(
+                    TOOL_GIT_DIFF,
+                    path=path,
+                    staged=staged,
+                    max_chars=max_chars,
+                )
+            )
 
         @tool
         def git_log(max_count: int = 10, path: str = "") -> dict[str, Any]:
             """Recent git commits of the Spyder project, optionally for one path."""
-            return self._normalize_runtime_result(self._bridge.execute_project_request(
-                TOOL_GIT_LOG, max_count=max_count, path=path,
-            ))
+            return self._normalize_runtime_result(
+                self._bridge.execute_project_request(
+                    TOOL_GIT_LOG,
+                    max_count=max_count,
+                    path=path,
+                )
+            )
 
     def _register_runtime_tools(self, tool):
         """Register the read-only IPython console inspection tools.
@@ -621,6 +668,7 @@ class SpyderMCPServer:
         tool : callable
             The decorator from :meth:`_make_tool_decorator`.
         """
+
         @tool
         def get_consoles() -> dict[str, Any]:
             """List the available Spyder IPython console targets."""
@@ -661,8 +709,9 @@ class SpyderMCPServer:
             return self._normalize_runtime_result(result)
 
         @tool
-        def get_console_output(max_chars: int = 3000,
-                               shell_id: str = "") -> dict[str, Any]:
+        def get_console_output(
+            max_chars: int = 3000, shell_id: str = ""
+        ) -> dict[str, Any]:
             """Get the recent visible console output from a Spyder IPython console."""
             result = self._bridge.execute_runtime_request(
                 TOOL_RUNTIME_GET_CONSOLE_TAIL,
@@ -679,6 +728,7 @@ class SpyderMCPServer:
         tool : callable
             The decorator from :meth:`_make_tool_decorator`.
         """
+
         @tool
         def preview_file_edit(
             code: str,
@@ -731,6 +781,7 @@ class SpyderMCPServer:
         tool : callable
             The decorator from :meth:`_make_tool_decorator`.
         """
+
         @tool
         def execute_console_code(
             code: str,
@@ -781,6 +832,7 @@ class SpyderMCPServer:
         Starlette
             The ASGI app uvicorn serves.
         """
+
         @contextlib.asynccontextmanager
         async def lifespan(app):
             """Run FastMCP's session manager for the app's lifetime."""

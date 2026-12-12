@@ -31,8 +31,9 @@ from spyder_ai_assistant.utils.provider_profiles import (
 class ProviderProfilesDialog(QDialog):
     """Manage named OpenAI-compatible chat profiles."""
 
-    def __init__(self, profiles=None, diagnostics=None, parent=None,
-                 connection_tester=None):
+    def __init__(
+        self, profiles=None, diagnostics=None, parent=None, connection_tester=None
+    ):
         """Build the profile table and the edit form, then select the first profile.
 
         Parameters
@@ -258,8 +259,9 @@ class ProviderProfilesDialog(QDialog):
                 return True
         return False
 
-    def update_selected_profile(self, *, label=None, base_url=None, api_key=None,
-                                enabled=None):
+    def update_selected_profile(
+        self, *, label=None, base_url=None, api_key=None, enabled=None
+    ):
         """Update the currently selected profile programmatically."""
         # Nothing to update without a selected profile.
         row = self._current_row()
@@ -405,12 +407,18 @@ class ProviderProfilesDialog(QDialog):
         )
         # A tester that cannot take the job reports it as a failed probe.
         try:
-            self._connection_tester(profile, lambda result: self._on_test_result(profile_id, result))
+            self._connection_tester(
+                profile, lambda result: self._on_test_result(profile_id, result)
+            )
         except RuntimeError:
-            self._on_test_result(profile_id, {
-                "ok": False, "endpoint": compatible_api_url(profile["base_url"]),
-                "error": "Connection testing is busy or shutting down. Try again shortly.",
-            })
+            self._on_test_result(
+                profile_id,
+                {
+                    "ok": False,
+                    "endpoint": compatible_api_url(profile["base_url"]),
+                    "error": "Connection testing is busy or shutting down. Try again shortly.",
+                },
+            )
 
     def _on_test_result(self, profile_id, result):
         """Store and render one probe outcome.

@@ -50,6 +50,7 @@ PROJECT_TTL: float = 60.0
 # Cache slot
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class _CacheSlot:
     """One bounded-TTL cache entry.
@@ -98,6 +99,7 @@ class _CacheSlot:
 # ---------------------------------------------------------------------------
 # Context service
 # ---------------------------------------------------------------------------
+
 
 class EditorContextService:
     """Cached context service shared by chat and MCP.

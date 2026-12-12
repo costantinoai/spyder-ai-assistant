@@ -23,7 +23,7 @@ def utf16_length(text):
     """
     # Each UTF-16 code unit is two bytes; surrogatepass keeps lone
     # surrogates encodable instead of raising.
-    return len(text.encode('utf-16-le', errors='surrogatepass')) // 2
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
 
 def python_index(text, qt_position):
@@ -43,5 +43,5 @@ def python_index(text, qt_position):
     """
     # Cut the UTF-16 bytes at the Qt offset, then decode the prefix back
     # to Python characters: its length is the code-point index.
-    prefix = text.encode('utf-16-le', errors='surrogatepass')[:qt_position * 2]
-    return len(prefix.decode('utf-16-le', errors='surrogatepass'))
+    prefix = text.encode("utf-16-le", errors="surrogatepass")[: qt_position * 2]
+    return len(prefix.decode("utf-16-le", errors="surrogatepass"))

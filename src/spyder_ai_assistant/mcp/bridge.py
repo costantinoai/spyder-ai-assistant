@@ -61,8 +61,9 @@ class SpyderMCPBridge(QObject):
     # Carries one _BridgeRequest to the main thread.
     sig_invoke = Signal(object)
 
-    def __init__(self, plugin, runtime_context, context_service, project_tools,
-                 parent=None):
+    def __init__(
+        self, plugin, runtime_context, context_service, project_tools, parent=None
+    ):
         """Store the collaborators and attach the bridge to the main thread.
 
         Parameters
@@ -137,8 +138,11 @@ class SpyderMCPBridge(QObject):
                     started = request.started
                 raise TimeoutError(
                     "Spyder did not finish the MCP request in time. "
-                    + ("The operation already started; inspect state before retrying."
-                       if started else "The queued operation was cancelled.")
+                    + (
+                        "The operation already started; inspect state before retrying."
+                        if started
+                        else "The queued operation was cancelled."
+                    )
                 )
 
         # Hand the handler's error or result back to the caller.
@@ -201,9 +205,7 @@ class SpyderMCPBridge(QObject):
         """
         request = {"tool": str(tool_name or "").strip(), "args": dict(args)}
         # Resolve the root on the main thread, then run the work here.
-        prepared = self.invoke_main_thread(
-            "prepare_project_request", request=request
-        )
+        prepared = self.invoke_main_thread("prepare_project_request", request=request)
         return self._project_tools.run_prepared(prepared)
 
     def execute_runtime_request(self, tool_name, **args):
@@ -779,7 +781,9 @@ class SpyderMCPBridge(QObject):
                 "so Spyder cannot save it automatically.",
             )
 
-        editor_widget = editor_plugin.get_widget() if editor_plugin is not None else None
+        editor_widget = (
+            editor_plugin.get_widget() if editor_plugin is not None else None
+        )
         # Save through the first editor stack that holds the file, so Spyder
         # runs its own save logic (encoding, line endings, hooks).
         editorstacks = getattr(editor_widget, "editorstacks", []) or []

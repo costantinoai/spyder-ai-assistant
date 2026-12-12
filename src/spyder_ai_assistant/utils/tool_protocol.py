@@ -12,7 +12,6 @@ including the latency-sensitive completion path.
 
 from __future__ import annotations
 
-
 # --- Project and git tools -------------------------------------------------
 
 TOOL_PROJECT_LIST_FILES = "project.list_files"

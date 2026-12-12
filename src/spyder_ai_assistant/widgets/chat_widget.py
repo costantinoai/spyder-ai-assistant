@@ -26,8 +26,18 @@ from qtpy.QtCore import QEvent, Qt, Signal, QThread
 from qtpy.QtGui import QColor
 from spyder.utils.icon_manager import ima
 from qtpy.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QSplitter, QPushButton, QComboBox, QLabel,
-    QDialog, QFileDialog, QMenu, QSizePolicy, QTabWidget, QToolButton,
+    QVBoxLayout,
+    QHBoxLayout,
+    QSplitter,
+    QPushButton,
+    QComboBox,
+    QLabel,
+    QDialog,
+    QFileDialog,
+    QMenu,
+    QSizePolicy,
+    QTabWidget,
+    QToolButton,
     QWidget,
 )
 
@@ -294,7 +304,9 @@ class ChatWidget(PluginMainWidget):
         # --- Model selector in the main toolbar ---
         self.model_combo = QComboBox(self)
         self.model_combo.setMinimumWidth(140)
-        self.model_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.model_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
         # Long enough for a typical "name (size)" label without truncation
         # while still fitting a narrow dock next to the mode selector.
         self.model_combo.setMinimumContentsLength(24)
@@ -338,7 +350,9 @@ class ChatWidget(PluginMainWidget):
         # choose from; the first entry follows the active console.
         self.runtime_target_combo = QComboBox(self)
         self.runtime_target_combo.setMinimumWidth(120)
-        self.runtime_target_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.runtime_target_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
         self.runtime_target_combo.setMinimumContentsLength(12)
         self.runtime_target_combo.hide()
         self.runtime_target_combo.setToolTip(
@@ -359,7 +373,9 @@ class ChatWidget(PluginMainWidget):
         # The model selector is the only control in the main toolbar.
         toolbar = self.get_main_toolbar()
         self.add_item_to_toolbar(
-            self.model_combo, toolbar=toolbar, section="main",
+            self.model_combo,
+            toolbar=toolbar,
+            section="main",
         )
         # Secondary context belongs below the model selector so a narrow dock
         # does not hide all controls in the toolbar overflow menu.
@@ -485,9 +501,7 @@ class ChatWidget(PluginMainWidget):
             # Injected once here so every construction path inside the
             # controller builds the same kind of transcript, rather than each
             # call site having to remember the factory.
-            session_factory=partial(
-                ChatSession, display_factory=self._make_transcript
-            ),
+            session_factory=partial(ChatSession, display_factory=self._make_transcript),
             # Resolved when a dialog opens, not now: the tokens are built at
             # the end of setup, well after this controller exists.
             dialog_theme=lambda dialog: apply_dialog_theme(
@@ -557,7 +571,9 @@ class ChatWidget(PluginMainWidget):
             action: self.create_action(
                 f"ai_chat_debug_{action}",
                 text=DEBUG_ACTION_LABELS.get(action, action),
-                triggered=lambda checked=False, action=action: self._send_debug_prompt(action),
+                triggered=lambda checked=False, action=action: self._send_debug_prompt(
+                    action
+                ),
             )
             for action in DEBUG_ACTION_LABELS
         }
@@ -614,9 +630,7 @@ class ChatWidget(PluginMainWidget):
         self.session_btn.setText("Sessions")
         self.session_btn.setIcon(ima.icon("history"))
         self.session_btn.setPopupMode(QToolButton.MenuButtonPopup)
-        self.session_btn.setToolTip(
-            "Browse saved chats and open other session actions"
-        )
+        self.session_btn.setToolTip("Browse saved chats and open other session actions")
         session_menu = QMenu(self.session_btn)
         session_menu.addAction(self._history_action)
         session_menu.addAction(self._new_tab_action)
@@ -767,18 +781,14 @@ class ChatWidget(PluginMainWidget):
         # Main thread → worker: dispatch work requests via signals
         self.sig_send_chat.connect(self._worker.send_chat)
         self.sig_list_models.connect(self._worker.list_models)
-        self.sig_update_provider_settings.connect(
-            self._worker.update_settings
-        )
+        self.sig_update_provider_settings.connect(self._worker.update_settings)
 
         # Worker → main thread: receive results via signals
         self._worker.request_chunk_received.connect(self._on_request_chunk)
         self._worker.request_response_ready.connect(self._on_request_response)
         self._worker.request_error_occurred.connect(self._on_request_error)
         self._worker.models_listed.connect(self._on_models_listed)
-        self._worker.provider_diagnostics_ready.connect(
-            self._on_provider_diagnostics
-        )
+        self._worker.provider_diagnostics_ready.connect(self._on_provider_diagnostics)
         self._worker.error_occurred.connect(self._on_discovery_error)
         self._worker.status_changed.connect(self._on_status_changed)
 
@@ -791,9 +801,7 @@ class ChatWidget(PluginMainWidget):
         self.stop_btn.clicked.connect(self._stop_generation)
         self.session_btn.clicked.connect(self._open_history_browser)
         self.regenerate_btn.clicked.connect(self._regenerate_last_turn)
-        self.model_combo.currentIndexChanged.connect(
-            self._on_model_changed
-        )
+        self.model_combo.currentIndexChanged.connect(self._on_model_changed)
         self.runtime_target_combo.currentIndexChanged.connect(
             self._on_runtime_target_changed
         )
@@ -951,9 +959,7 @@ class ChatWidget(PluginMainWidget):
         if models_available:
             if error_count:
                 issues = "issue" if error_count == 1 else "issues"
-                self.status_label.setText(
-                    f"Ready ({error_count} provider {issues})"
-                )
+                self.status_label.setText(f"Ready ({error_count} provider {issues})")
             else:
                 self.status_label.setText("Ready")
         elif error_count:
@@ -1301,9 +1307,7 @@ class ChatWidget(PluginMainWidget):
         eval_duration = metrics.get("eval_duration", 0)
         if eval_count and eval_duration:
             tokens_per_sec = eval_count / (eval_duration / 1e9)
-            self.status_label.setText(
-                f"Ready ({tokens_per_sec:.1f} tok/s)"
-            )
+            self.status_label.setText(f"Ready ({tokens_per_sec:.1f} tok/s)")
         else:
             self.status_label.setText("Ready")
 
@@ -1415,8 +1419,7 @@ class ChatWidget(PluginMainWidget):
         if self._current_provider:
             model_short = f"{self._current_provider}-{model_short}"
         default_name = (
-            f"ai-chat-{model_short}-"
-            f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.md"
+            f"ai-chat-{model_short}-" f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.md"
         )
 
         filepath, _ = QFileDialog.getSaveFileName(
@@ -1443,9 +1446,7 @@ class ChatWidget(PluginMainWidget):
                         skill_name=self.active_skill_name(session),
                     )
                 )
-            self.status_label.setText(
-                f"Exported to {os.path.basename(filepath)}"
-            )
+            self.status_label.setText(f"Exported to {os.path.basename(filepath)}")
             logger.info("Exported chat session to %s", filepath)
         except OSError as e:
             session.display.append_error(f"Export failed: {e}")
@@ -1516,7 +1517,6 @@ class ChatWidget(PluginMainWidget):
             return
         self.sig_apply_code.emit(code)
 
-
     def show_apply_refused(self, reason):
         """Say in the transcript that a reviewed change was not applied.
 
@@ -1585,7 +1585,8 @@ class ChatWidget(PluginMainWidget):
         appearance = resolve_appearance({**self._current_appearance(), **kwargs})
         is_dark = appearance["is_dark"]
         colors = get_theme_colors(
-            appearance["theme_preset"], is_dark,
+            appearance["theme_preset"],
+            is_dark,
             parse_color_overrides(appearance["theme_color_overrides"]),
         )
         self._ui_tokens = build_tokens(colors, is_dark, appearance=appearance)
@@ -1672,9 +1673,7 @@ class ChatWidget(PluginMainWidget):
             parent=self,
         )
         apply_dialog_theme(dialog, getattr(self, "_ui_tokens", None))
-        dialog.manage_profiles_requested.connect(
-            self._open_provider_profiles_dialog
-        )
+        dialog.manage_profiles_requested.connect(self._open_provider_profiles_dialog)
         dialog.manage_profiles_requested.connect(
             lambda: dialog.replace_models(self._discovered_models_snapshot())
         )
@@ -2041,8 +2040,13 @@ class ChatWidget(PluginMainWidget):
                 self._sync_chat_settings_button(session)
                 return False
 
-            changed = self.set_prompt_preset(dialog.selected_prompt_preset_id(), session)
-            return self._apply_chat_settings(session, dialog.selected_overrides()) or changed
+            changed = self.set_prompt_preset(
+                dialog.selected_prompt_preset_id(), session
+            )
+            return (
+                self._apply_chat_settings(session, dialog.selected_overrides())
+                or changed
+            )
         finally:
             dialog.deleteLater()
 
@@ -2126,7 +2130,9 @@ class ChatWidget(PluginMainWidget):
     def update_runtime_context(self, runtime_context):
         """Update the runtime toolbar label from a public runtime snapshot."""
         self._runtime_context_snapshot = dict(runtime_context or {})
-        status = self._runtime_context_snapshot.get("status", "unavailable") or "unavailable"
+        status = (
+            self._runtime_context_snapshot.get("status", "unavailable") or "unavailable"
+        )
         detail = self._runtime_context_snapshot.get("status_detail", "")
         label = f"Kernel: {status}"
         if status == "errored":
@@ -2139,9 +2145,7 @@ class ChatWidget(PluginMainWidget):
             # "unavailable" read like a fault before anything had started.
             label = "Kernel: none"
         self.runtime_label.setText(label)
-        self.runtime_label.setToolTip(
-            self._build_runtime_tooltip(detail=detail)
-        )
+        self.runtime_label.setToolTip(self._build_runtime_tooltip(detail=detail))
         logger.debug("Updated runtime toolbar status: %s", label)
 
     def _mcp_server_status_snapshot(self):
@@ -2228,12 +2232,17 @@ class ChatWidget(PluginMainWidget):
             # single-endpoint settings so deleted profiles do not reappear.
             self.set_conf("openai_compatible_base_url", "")
             self.set_conf("openai_compatible_api_key", "")
-            if self.get_conf("chat_provider", default="ollama") == PROVIDER_KIND_OPENAI_COMPATIBLE:
+            if (
+                self.get_conf("chat_provider", default="ollama")
+                == PROVIDER_KIND_OPENAI_COMPATIBLE
+            ):
                 preferred = resolve_preferred_profile(
                     profiles,
                     previous_profile_id,
                 )
-                self.set_conf("chat_provider_profile_id", preferred.get("profile_id", ""))
+                self.set_conf(
+                    "chat_provider_profile_id", preferred.get("profile_id", "")
+                )
                 if (
                     previous_profile_id
                     and preferred.get("profile_id", "") != previous_profile_id
@@ -2787,9 +2796,10 @@ class ChatWidget(PluginMainWidget):
         ready = not self._generating and bool(self._current_model)
         self.send_btn.setEnabled(ready and bool(self.chat_input.peek_text()))
         session = self._active_session
-        self.regenerate_btn.setEnabled(ready and bool(
-            session and any(m.get("role") == "user" for m in session.messages)
-        ))
+        self.regenerate_btn.setEnabled(
+            ready
+            and bool(session and any(m.get("role") == "user" for m in session.messages))
+        )
 
     def _select_default_model(self, previous=""):
         """Select the best model row: previous selection, then configured
@@ -2814,8 +2824,6 @@ class ChatWidget(PluginMainWidget):
             self._worker.abort()
             self._thread.quit()
             if not self._thread.wait(5000):
-                logger.warning(
-                    "Worker thread did not exit cleanly, terminating"
-                )
+                logger.warning("Worker thread did not exit cleanly, terminating")
                 self._thread.terminate()
                 self._thread.wait(1000)

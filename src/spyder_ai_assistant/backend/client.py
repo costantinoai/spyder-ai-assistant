@@ -62,7 +62,9 @@ def _blank_line_after_complete_statement(prefix):
         stripped = line.rstrip()
         if not stripped.strip():
             continue
-        if stripped.endswith(("(", "[", "{", "\\", "+", "-", "*", "/", "%", "&", "|", "^", ",")):
+        if stripped.endswith(
+            ("(", "[", "{", "\\", "+", "-", "*", "/", "%", "&", "|", "^", ",")
+        ):
             return False
         if stripped.endswith((" and", " or", " in", " is", " not")):
             return False
@@ -267,7 +269,9 @@ class OllamaClient:
         self._host = host
         self._client = Client(
             host=host,
-            timeout=httpx.Timeout(OLLAMA_READ_TIMEOUT_S, connect=OLLAMA_CONNECT_TIMEOUT_S),
+            timeout=httpx.Timeout(
+                OLLAMA_READ_TIMEOUT_S, connect=OLLAMA_CONNECT_TIMEOUT_S
+            ),
         )
         # Track models that don't support FIM (suffix) to avoid retrying
         self._fim_unsupported_models = set()
@@ -290,10 +294,9 @@ class OllamaClient:
             True if the server responds with HTTP 200.
         """
         import httpx
+
         try:
-            response = httpx.get(
-                f"{self._host}/api/tags", timeout=timeout
-            )
+            response = httpx.get(f"{self._host}/api/tags", timeout=timeout)
             return response.status_code == 200
         except (httpx.ConnectError, httpx.TimeoutException):
             return False
@@ -319,13 +322,15 @@ class OllamaClient:
                 if not self._generates_text(m.model):
                     logger.info("Leaving out %s: it cannot generate text", m.model)
                     continue
-                models.append({
-                    "name": m.model,
-                    "family": m.details.family,
-                    "parameter_size": m.details.parameter_size,
-                    "quantization": m.details.quantization_level,
-                    "size_gb": round(m.size / 1e9, 1),
-                })
+                models.append(
+                    {
+                        "name": m.model,
+                        "family": m.details.family,
+                        "parameter_size": m.details.parameter_size,
+                        "quantization": m.details.quantization_level,
+                        "size_gb": round(m.size / 1e9, 1),
+                    }
+                )
             # Sort alphabetically for consistent ordering in the UI
             models.sort(key=lambda x: x["name"])
             return models
@@ -403,15 +408,11 @@ class OllamaClient:
             # Use getattr for safety since intermediate chunks may not
             # have these attributes populated.
             if result["done"]:
-                result["eval_count"] = getattr(
-                    chunk, "eval_count", 0
-                ) or 0
-                result["eval_duration"] = getattr(
-                    chunk, "eval_duration", 0
-                ) or 0
-                result["prompt_eval_count"] = getattr(
-                    chunk, "prompt_eval_count", 0
-                ) or 0
+                result["eval_count"] = getattr(chunk, "eval_count", 0) or 0
+                result["eval_duration"] = getattr(chunk, "eval_duration", 0) or 0
+                result["prompt_eval_count"] = (
+                    getattr(chunk, "prompt_eval_count", 0) or 0
+                )
             yield result
 
     def close(self):
@@ -460,8 +461,9 @@ class OllamaClient:
         )
         return elapsed
 
-    def generate_completion(self, model, prefix, suffix="",
-                            system=None, options=None, single_line=False):
+    def generate_completion(
+        self, model, prefix, suffix="", system=None, options=None, single_line=False
+    ):
         """Generate a FIM (Fill-in-Middle) code completion.
 
         Calls Ollama's /api/generate endpoint with prefix and suffix
@@ -529,16 +531,19 @@ class OllamaClient:
         # tends to emit markdown fences or other meta tokens. Use the chat API
         # instead, which behaves much more reliably for these models.
         chat_text = self._complete_via_chat_fallback(
-            model, prefix, suffix, default_system, merged_options,
-            single_line, blank_line_mode,
+            model,
+            prefix,
+            suffix,
+            default_system,
+            merged_options,
+            single_line,
+            blank_line_mode,
         )
         if chat_text is not None:
             return chat_text
 
         # Last resort: a plain prefix-only generate call.
-        return self._generate_prefix_only(
-            model, prefix, default_system, merged_options
-        )
+        return self._generate_prefix_only(model, prefix, default_system, merged_options)
 
     @staticmethod
     def _completion_options(options, single_line):
@@ -616,14 +621,16 @@ class OllamaClient:
                 self._fim_unsupported_models.add(model)
                 logger.info(
                     "Model %s doesn't support FIM, falling back to "
-                    "prefix-only completion", model
+                    "prefix-only completion",
+                    model,
                 )
             else:
                 raise
         return False, ""
 
-    def _complete_via_chat_fallback(self, model, prefix, suffix, system,
-                                    options, single_line, blank_line_mode):
+    def _complete_via_chat_fallback(
+        self, model, prefix, suffix, system, options, single_line, blank_line_mode
+    ):
         """Ask for the completion through the chat API instead of FIM.
 
         Parameters
@@ -687,8 +694,9 @@ class OllamaClient:
             )
         return None
 
-    def _retry_blank_line_via_chat(self, model, prefix, suffix, system,
-                                   options, blank_line_mode):
+    def _retry_blank_line_via_chat(
+        self, model, prefix, suffix, system, options, blank_line_mode
+    ):
         """Repeat the chat completion with multi-line stop sequences.
 
         Parameters
@@ -710,9 +718,7 @@ class OllamaClient:
             The retried completion text.
         """
         retry_options = dict(options)
-        retry_options["stop"] = build_completion_stop_sequences(
-            single_line=False
-        )
+        retry_options["stop"] = build_completion_stop_sequences(single_line=False)
         retry_text = self._generate_completion_via_chat(
             model=model,
             prefix=prefix,
@@ -774,7 +780,13 @@ class OllamaClient:
         return response_text
 
     def _generate_completion_via_chat(
-        self, model, prefix, suffix, system, options, single_line,
+        self,
+        model,
+        prefix,
+        suffix,
+        system,
+        options,
+        single_line,
         blank_line_mode=False,
     ):
         """Generate one completion through Ollama's chat endpoint.
@@ -926,8 +938,7 @@ class OpenAICompatibleCompletionClient:
         return str(content or "")
 
     @staticmethod
-    def _completion_payload(model, prefix, suffix, system, options,
-                            single_line):
+    def _completion_payload(model, prefix, suffix, system, options, single_line):
         """Build the JSON body of one non-streaming completion request.
 
         Parameters

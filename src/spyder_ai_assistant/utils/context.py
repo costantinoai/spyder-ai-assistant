@@ -71,6 +71,7 @@ _EXTENSION_TO_LANGUAGE = {
     ".xml": "xml",
 }
 
+
 def _language_from_filename(filename):
     """Infer language from file extension.
 
@@ -87,6 +88,7 @@ def _language_from_filename(filename):
 # ---------------------------------------------------------------------------
 # Single-file context (active editor) — used by both chat and completions
 # ---------------------------------------------------------------------------
+
 
 def get_editor_context(editor, editor_plugin):
     """Extract the current editor state as a context dictionary.
@@ -168,6 +170,7 @@ def get_toolbar_context(editor, editor_plugin):
 # Multi-file context — all open files (for chat system prompt)
 # ---------------------------------------------------------------------------
 
+
 def get_open_files_context(editor_plugin, current_filename=""):
     """Get summaries of all open files (excluding the active one).
 
@@ -215,13 +218,15 @@ def get_open_files_context(editor_plugin, current_filename=""):
             if len(content) > MAX_OTHER_FILE_CHARS:
                 summary += f"\n... ({total_lines} lines total)"
 
-            results.append({
-                "filename": filename,
-                "basename": os.path.basename(filename),
-                "language": _language_from_filename(filename),
-                "summary": summary,
-                "total_lines": total_lines,
-            })
+            results.append(
+                {
+                    "filename": filename,
+                    "basename": os.path.basename(filename),
+                    "language": _language_from_filename(filename),
+                    "summary": summary,
+                    "total_lines": total_lines,
+                }
+            )
         except Exception as e:
             logger.debug("Failed to read open file %s: %s", filename, e)
 
@@ -231,6 +236,7 @@ def get_open_files_context(editor_plugin, current_filename=""):
 # ---------------------------------------------------------------------------
 # Project context — file tree and project root
 # ---------------------------------------------------------------------------
+
 
 def get_project_context(projects_plugin):
     """Get the active project's root path and file tree.
@@ -272,8 +278,7 @@ def get_project_context(projects_plugin):
     }
 
 
-def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH,
-                     max_entries=MAX_TREE_ENTRIES):
+def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH, max_entries=MAX_TREE_ENTRIES):
     """Build an indented file tree listing of a directory.
 
     Produces output like:
@@ -317,9 +322,11 @@ def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH,
             full = os.path.join(path, entry)
             if os.path.isdir(full):
                 # Skip non-source directories (hidden, build artifacts, etc.)
-                if (entry in SKIP_DIRS
-                        or entry.startswith(".")
-                        or entry.endswith(".egg-info")):
+                if (
+                    entry in SKIP_DIRS
+                    or entry.startswith(".")
+                    or entry.endswith(".egg-info")
+                ):
                     continue
                 dirs.append(entry)
             else:
@@ -347,6 +354,7 @@ def _build_file_tree(root_path, max_depth=MAX_TREE_DEPTH,
 # ---------------------------------------------------------------------------
 # System prompt context builders
 # ---------------------------------------------------------------------------
+
 
 def _project_overview_block(project):
     """Render the project name, root and file tree, if a tree is known.
@@ -399,8 +407,7 @@ def _active_file_blocks(context):
 
     # Header: file identity and cursor position (1-based for readability)
     header = (
-        f"[Current File: {basename} ({language}), "
-        f"cursor at line {cursor_line + 1}]"
+        f"[Current File: {basename} ({language}), " f"cursor at line {cursor_line + 1}]"
     )
 
     # Truncate file content if it exceeds the character budget
@@ -417,9 +424,7 @@ def _active_file_blocks(context):
     # knows what the user is focused on
     if selection:
         blocks.append(
-            f"--- selected text ---\n"
-            f"{selection}\n"
-            f"--- end selected text ---"
+            f"--- selected text ---\n" f"{selection}\n" f"--- end selected text ---"
         )
     return blocks
 
@@ -449,8 +454,7 @@ def _open_files_block(open_files):
         language = f.get("language", "")
         total_lines = f.get("total_lines", 0)
         file_summaries.append(
-            f"[Open File: {basename} ({language}, "
-            f"{total_lines} lines)]\n{summary}"
+            f"[Open File: {basename} ({language}, " f"{total_lines} lines)]\n{summary}"
         )
 
     # Emit the block only when at least one summary fitted.
@@ -463,8 +467,7 @@ def _open_files_block(open_files):
     )
 
 
-def build_system_context_block(context, open_files=None, project=None,
-                               console=None):
+def build_system_context_block(context, open_files=None, project=None, console=None):
     """Build the full context block for the chat system prompt.
 
     Assembles context from editor, project, and cached runtime sources:

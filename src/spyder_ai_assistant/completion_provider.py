@@ -74,9 +74,7 @@ MIN_PROMPT_CHARS = 10
 DEFAULT_DEBOUNCE_MS = 100
 DEFAULT_CACHE_SIZE = 64
 
-MIDDLE_OF_LINE_ALLOWED_SUFFIX_RE = re.compile(
-    r"^\s*[\)\}\]\"'`]*\s*[:{;,]?\s*$"
-)
+MIDDLE_OF_LINE_ALLOWED_SUFFIX_RE = re.compile(r"^\s*[\)\}\]\"'`]*\s*[:{;,]?\s*$")
 PYTHON_BLOCK_START_RE = re.compile(
     r"^\s*(?:async\s+def|def|class|if|elif|else|for|while|with|try|except|finally|match|case)\b.*:\s*$"
 )
@@ -443,10 +441,7 @@ def _summarize_target_for_log(target):
         f":offset={target.offset}"
         f":word={target.current_word!r}"
     )
-    if (
-        target.insert_offset is not None
-        and target.insert_offset != target.offset
-    ):
+    if target.insert_offset is not None and target.insert_offset != target.offset:
         summary += (
             f":insert=L{(target.insert_line or 0) + 1}"
             f":C{(target.insert_column or 0) + 1}"
@@ -464,7 +459,12 @@ def ghost_free_position(offset, ghost_start, ghost_end):
     Offsets after the ghost shift back by its length; offsets inside it
     collapse to the ghost start. Returns ``(offset, adjusted)``.
     """
-    if ghost_start is None or ghost_end is None or ghost_start < 0 or ghost_end <= ghost_start:
+    if (
+        ghost_start is None
+        or ghost_end is None
+        or ghost_start < 0
+        or ghost_end <= ghost_start
+    ):
         return offset, False
     if offset >= ghost_end:
         return offset - (ghost_end - ghost_start), True
@@ -573,12 +573,9 @@ def resolve_completion_backend_settings(
         ``api_key`` and the ``cache_id`` that keys cached completions.
     """
     # Normalize the inputs: empty values mean the Ollama defaults.
-    normalized_ollama_host = (
-        str(ollama_host or "").strip() or DEFAULT_OLLAMA_HOST
-    )
+    normalized_ollama_host = str(ollama_host or "").strip() or DEFAULT_OLLAMA_HOST
     normalized_provider = (
-        str(chat_provider or PROVIDER_KIND_OLLAMA).strip()
-        or PROVIDER_KIND_OLLAMA
+        str(chat_provider or PROVIDER_KIND_OLLAMA).strip() or PROVIDER_KIND_OLLAMA
     )
     normalized_profile_id = str(chat_provider_profile_id or "").strip()
     profiles = normalize_provider_profiles(
@@ -625,9 +622,7 @@ def _compatible_backend_settings(profiles, profile_id):
     profile_id = str(preferred.get("profile_id", "") or "").strip()
     settings = {
         "provider_kind": PROVIDER_KIND_OPENAI_COMPATIBLE,
-        "provider_label": str(
-            preferred.get("label", "") or "OpenAI-compatible"
-        ),
+        "provider_label": str(preferred.get("label", "") or "OpenAI-compatible"),
         "profile_id": profile_id,
         "endpoint": endpoint,
         "api_key": str(preferred.get("api_key", "") or ""),
@@ -810,7 +805,7 @@ def _strip_prefix_echo(text, prefix):
 
     # Case A: Full prefix echo (most common with non-FIM models)
     if text.startswith(prefix):
-        text = text[len(prefix):]
+        text = text[len(prefix) :]
     else:
         # Case B: Partial echo — model repeats the last N lines of prefix.
         # Try progressively shorter suffixes of the prefix to find the overlap.
@@ -818,7 +813,7 @@ def _strip_prefix_echo(text, prefix):
         for start_idx in range(len(prefix_lines)):
             partial_prefix = "\n".join(prefix_lines[start_idx:])
             if partial_prefix and text.startswith(partial_prefix):
-                text = text[len(partial_prefix):]
+                text = text[len(partial_prefix) :]
                 break
     return text
 
@@ -1111,7 +1106,7 @@ def _strip_current_line_prefix_replay(completion_text, prefix):
 
     overlap = current_line
     if text.startswith(overlap):
-        return text[len(overlap):].lstrip()
+        return text[len(overlap) :].lstrip()
 
     stripped_overlap = current_line.lstrip()
     if (
@@ -1119,7 +1114,7 @@ def _strip_current_line_prefix_replay(completion_text, prefix):
         and stripped_overlap != overlap
         and text.startswith(stripped_overlap)
     ):
-        return text[len(stripped_overlap):].lstrip()
+        return text[len(stripped_overlap) :].lstrip()
 
     return text
 
@@ -1261,6 +1256,7 @@ def _finalize_completion_text(completion_text, suffix, prefix=""):
 # CompletionWorker — runs on a background QThread
 # ---------------------------------------------------------------------------
 
+
 class CompletionWorker(QObject):
     """Background worker that calls OllamaClient.generate_completion().
 
@@ -1298,7 +1294,8 @@ class CompletionWorker(QObject):
         """
         super().__init__()
         self._backend_settings = dict(
-            backend_settings or {
+            backend_settings
+            or {
                 "provider_kind": PROVIDER_KIND_OLLAMA,
                 "endpoint": DEFAULT_OLLAMA_HOST,
                 "api_key": "",
@@ -1314,9 +1311,7 @@ class CompletionWorker(QObject):
 
         # Connect input signal to the processing slot
         self.sig_perform_completion.connect(self._handle_completion)
-        self.sig_update_backend_settings.connect(
-            self._handle_update_backend_settings
-        )
+        self.sig_update_backend_settings.connect(self._handle_update_backend_settings)
         self.sig_warm_up.connect(self._handle_warm_up)
 
     # --- Thread lifecycle ---
@@ -1366,8 +1361,9 @@ class CompletionWorker(QObject):
         try:
             # Separate the routing entries the provider packed into the
             # options from the generation options the model gets.
-            (client_options, single_line, provider_kind, endpoint,
-             api_key) = self._split_request_options(options)
+            client_options, single_line, provider_kind, endpoint, api_key = (
+                self._split_request_options(options)
+            )
             logger.info(
                 "Completion worker starting req_id=%d provider=%s endpoint=%s "
                 "model=%s single_line=%s prefix_chars=%d suffix_chars=%d "
@@ -1420,20 +1416,20 @@ class CompletionWorker(QObject):
         """
         client_options = dict(options or {})
         single_line = bool(client_options.pop("_single_line", False))
-        provider_kind = str(
-            client_options.pop("_provider_kind", PROVIDER_KIND_OLLAMA)
-        )
+        provider_kind = str(client_options.pop("_provider_kind", PROVIDER_KIND_OLLAMA))
         endpoint = str(
             client_options.pop(
                 "_provider_endpoint",
                 self._backend_settings.get("endpoint", ""),
-            ) or ""
+            )
+            or ""
         )
         api_key = str(
             client_options.pop(
                 "_provider_api_key",
                 self._backend_settings.get("api_key", ""),
-            ) or ""
+            )
+            or ""
         )
         return client_options, single_line, provider_kind, endpoint, api_key
 
@@ -1452,9 +1448,7 @@ class CompletionWorker(QObject):
         # Clean the response: strip prefix echo, suffix echo, markdown
         # fences, and repeated content. Pass the suffix so we can detect
         # when the model just echoes the code below the cursor.
-        completion_text = _clean_completion(
-            raw_text or "", prefix, suffix
-        )
+        completion_text = _clean_completion(raw_text or "", prefix, suffix)
         logger.info(
             "Completion worker finished req_id=%d raw_chars=%d cleaned_chars=%d raw_preview=%r cleaned_preview=%r",
             req_id,
@@ -1510,7 +1504,9 @@ class CompletionWorker(QObject):
             )
             elapsed = client.warm_up(model)
         except Exception as error:
-            logger.warning("AI completion model warm-up failed for %s: %s", model, error)
+            logger.warning(
+                "AI completion model warm-up failed for %s: %s", model, error
+            )
             self.sig_warm_up_done.emit(settings, False, str(error))
             return
         self.sig_warm_up_done.emit(settings, True, f"loaded in {elapsed:.1f}s")
@@ -1556,9 +1552,7 @@ class CompletionWorker(QObject):
                 api_key=api_key,
             )
         else:
-            self._client = OllamaClient(
-                host=endpoint or DEFAULT_OLLAMA_HOST
-            )
+            self._client = OllamaClient(host=endpoint or DEFAULT_OLLAMA_HOST)
         self._client_signature = signature
         logger.info(
             "Created AI completion client for provider=%s endpoint=%s",
@@ -1571,6 +1565,38 @@ class CompletionWorker(QObject):
 # ---------------------------------------------------------------------------
 # AIChatCompletionProvider — Spyder completion provider
 # ---------------------------------------------------------------------------
+
+
+# The status tooltip's counter for each reason an answer was filtered out.
+FILTER_REASON_METRICS = {
+    "duplicate": "filtered_duplicate",
+    "repetition": "filtered_repetition",
+    "overlap": "filtered_overlap",
+}
+
+
+def _completions_off_for(get_conf, manual):
+    """Return whether the settings now forbid answering a request.
+
+    Parameters
+    ----------
+    get_conf : callable
+        The provider's configuration reader.
+    manual : bool
+        Whether the user asked for this suggestion.
+
+    Returns
+    -------
+    bool
+        True when completions are off, or only manual ones are allowed and
+        this request is automatic.
+    """
+    return (
+        not get_conf("completions_enabled")
+        or get_conf("completion_manual_only", False)
+        and not manual
+    )
+
 
 class AIChatCompletionProvider(SpyderCompletionProvider):
     """SpyderCompletionProvider for AI inline ghost text completions.
@@ -1602,8 +1628,8 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
 
     # --- Provider identity ---
     COMPLETION_PROVIDER_NAME = COMPLETION_PROVIDER_NAME
-    DEFAULT_ORDER = 2       # After LSP (order=1), so LSP completions take priority
-    SLOW = True             # Hint to Spyder that this provider may have variable latency
+    DEFAULT_ORDER = 2  # After LSP (order=1), so LSP completions take priority
+    SLOW = True  # Hint to Spyder that this provider may have variable latency
 
     # --- Status bar ---
     # Shows "AI: model-name" / "AI: disabled" / "AI: offline" in Spyder's status bar
@@ -2303,10 +2329,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         req_id = request.req_id
         target = request.target
         # Settings may have changed while the request waited.
-        if (
-            not self.get_conf("completions_enabled")
-            or self.get_conf("completion_manual_only", False) and not request.manual
-        ):
+        if _completions_off_for(self.get_conf, request.manual):
             self._emit_empty_response(req_id)
             return
 
@@ -2323,9 +2346,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             return
 
         # Short excerpts from other open files that use the same names.
-        related_snippets, base_prompt_prefix = self._related_context(
-            target, prefix
-        )
+        related_snippets, base_prompt_prefix = self._related_context(target, prefix)
         allow_multiline = _should_allow_multiline_completion(prefix)
 
         # Build model options from config
@@ -2335,8 +2356,14 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         # Keys for cycling and caching, and the final prompt (which lists
         # earlier candidates to avoid when an alternative is wanted).
         cycle_key, avoid_texts, prompt_prefix, cache_key = self._request_keys(
-            request, backend_settings, model, options, base_prompt_prefix,
-            related_snippets, prefix, suffix,
+            request,
+            backend_settings,
+            model,
+            options,
+            base_prompt_prefix,
+            related_snippets,
+            prefix,
+            suffix,
         )
 
         # Track which request target this response belongs to.
@@ -2348,8 +2375,14 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
 
         # Otherwise the worker asks the model.
         self._send_to_worker(
-            request, model, prompt_prefix, suffix, options, backend_settings,
-            related_snippets, avoid_texts,
+            request,
+            model,
+            prompt_prefix,
+            suffix,
+            options,
+            backend_settings,
+            related_snippets,
+            avoid_texts,
         )
 
     def _related_context(self, target, prefix):
@@ -2384,8 +2417,17 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         )
         return related_snippets, base_prompt_prefix
 
-    def _send_to_worker(self, request, model, prompt_prefix, suffix, options,
-                        backend_settings, related_snippets, avoid_texts):
+    def _send_to_worker(
+        self,
+        request,
+        model,
+        prompt_prefix,
+        suffix,
+        options,
+        backend_settings,
+        related_snippets,
+        avoid_texts,
+    ):
         """Mark a request active and send it to the worker thread.
 
         Parameters
@@ -2477,9 +2519,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
 
         # The insertion point, clamped to the text.
         anchor_offset = (
-            target.insert_offset
-            if target.insert_offset is not None
-            else target.offset
+            target.insert_offset if target.insert_offset is not None else target.offset
         )
         offset = max(0, min(anchor_offset, len(text)))
 
@@ -2524,7 +2564,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             skip_reason,
             len(prefix),
             len(suffix),
-            _summarize_text_for_log(prefix.rsplit('\n', 1)[-1]),
+            _summarize_text_for_log(prefix.rsplit("\n", 1)[-1]),
         )
         self._emit_empty_response(req_id)
         self._set_ready_status()
@@ -2555,8 +2595,17 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             "_provider_api_key": backend_settings["api_key"],
         }
 
-    def _request_keys(self, request, backend_settings, model, options,
-                      base_prompt_prefix, related_snippets, prefix, suffix):
+    def _request_keys(
+        self,
+        request,
+        backend_settings,
+        model,
+        options,
+        base_prompt_prefix,
+        related_snippets,
+        prefix,
+        suffix,
+    ):
         """Return the cycle key, avoided texts, final prompt and cache key.
 
         The cycle key identifies the cursor context without the avoided
@@ -2677,9 +2726,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             str((cached_completion or {}).get("text", "")),
             suffix,
             source="cache",
-            cached_filter_reason=(cached_completion or {}).get(
-                "filter_reason"
-            ),
+            cached_filter_reason=(cached_completion or {}).get("filter_reason"),
         )
         return True
 
@@ -2699,7 +2746,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             completion_text: The cleaned completion text (str).
             suffix: The code after the cursor (for reference).
         """
-        self._deliver_completion_result(req_id, completion_text, suffix, source="worker")
+        self._deliver_completion_result(
+            req_id, completion_text, suffix, source="worker"
+        )
 
     def _on_completion_error(self, req_id, error_msg):
         """Handle an error from the worker thread.
@@ -2720,8 +2769,10 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         manual = self._req_manual.pop(req_id, False)
         revision = self._req_revisions.pop(req_id, None)
         if (
-            revision != self._backend_revision or target is None
-            or self.get_conf("completion_manual_only", False) and not manual
+            revision != self._backend_revision
+            or target is None
+            or self.get_conf("completion_manual_only", False)
+            and not manual
         ):
             self._finish_request(req_id)
             return
@@ -2790,7 +2841,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._update_status(f"AI: loading {_short_completion_model_label(model)}…")
         logger.info("Requesting AI completion model warm-up for %s", model)
         self._warming_request = {
-            **backend_settings, "model": model, "revision": self._backend_revision,
+            **backend_settings,
+            "model": model,
+            "revision": self._backend_revision,
         }
         self._worker.sig_warm_up.emit(dict(self._warming_request))
 
@@ -2879,8 +2932,12 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         """Return True if an error looks like an Ollama connectivity issue."""
         lowered = error_msg.lower()
         offline_markers = (
-            "connect", "connection refused", "failed to establish",
-            "timed out", "timeout", "all connection attempts failed",
+            "connect",
+            "connection refused",
+            "failed to establish",
+            "timed out",
+            "timeout",
+            "all connection attempts failed",
         )
         return any(marker in lowered for marker in offline_markers)
 
@@ -3029,9 +3086,11 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
     @on_conf_change(option="chat_model")
     def on_chat_model_changed(self, _value):
         """The chat model backs completions when no completion model is set."""
-        following_chat = bool(self._model_fallback) or str(
-            self.get_conf("completion_model") or ""
-        ).strip() in _GENERIC_COMPLETION_MODEL_NAMES
+        following_chat = (
+            bool(self._model_fallback)
+            or str(self.get_conf("completion_model") or "").strip()
+            in _GENERIC_COMPLETION_MODEL_NAMES
+        )
         self._model_fallback = ""
         if following_chat:
             self._invalidate_backend_requests()
@@ -3214,11 +3273,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
 
         # An explicit dismissal (Escape, Backspace) is remembered, so the
         # same suggestion is not shown again at that spot.
-        if (
-            event_name == "dismissed"
-            and reason in {"escape", "backspace"}
-            and filename
-        ):
+        if event_name == "dismissed" and reason in {"escape", "backspace"} and filename:
             self._remember_dismissed_target(filename, target)
 
         # Accepting a suggestion lifts any dismissal in the file.
@@ -3324,8 +3379,14 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         snapshot["current_status"] = self._current_status_text
         return snapshot
 
-    def _deliver_completion_result(self, req_id, completion_text, suffix,
-                                   source="worker", cached_filter_reason=None):
+    def _deliver_completion_result(
+        self,
+        req_id,
+        completion_text,
+        suffix,
+        source="worker",
+        cached_filter_reason=None,
+    ):
         """Deliver one completion result from the worker or local cache.
 
         Parameters
@@ -3346,8 +3407,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         self._emit_empty_response(req_id)
 
         # What was recorded when the request was dispatched.
-        (target, cache_key, cycle_key, related_terms, manual,
-         revision) = self._pop_request_record(req_id)
+        target, cache_key, cycle_key, related_terms, manual, revision = (
+            self._pop_request_record(req_id)
+        )
         # Drop answers the person no longer wants or that no longer fit.
         if not self._result_still_wanted(req_id, source, target, manual, revision):
             return
@@ -3360,8 +3422,14 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
 
         # Filter the answer against the current code.
         final_text, filter_reason = self._final_completion_text(
-            req_id, source, completion_text, cached_filter_reason,
-            state, target, current_prefix, current_suffix,
+            req_id,
+            source,
+            completion_text,
+            cached_filter_reason,
+            state,
+            target,
+            current_prefix,
+            current_suffix,
         )
 
         # Cache the verdict so the same prompt is not asked again.
@@ -3376,11 +3444,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             )
         elif filter_reason:
             # Count the filters the tooltip lists.
-            metric_name = {
-                "duplicate": "filtered_duplicate",
-                "repetition": "filtered_repetition",
-                "overlap": "filtered_overlap",
-            }.get(filter_reason)
+            metric_name = FILTER_REASON_METRICS.get(filter_reason)
             if metric_name:
                 self._increment_metric(metric_name)
             logger.info(
@@ -3446,7 +3510,8 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         # The backend changed, or only manual requests are wanted now.
         if (
             revision != self._backend_revision
-            or self.get_conf("completion_manual_only", False) and not manual
+            or self.get_conf("completion_manual_only", False)
+            and not manual
         ):
             self._finish_request(req_id)
             return False
@@ -3503,9 +3568,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         """
         current_suffix = ""
         current_offset = (
-            target.insert_offset
-            if target.insert_offset is not None
-            else target.offset
+            target.insert_offset if target.insert_offset is not None else target.offset
         )
         if state is not None and 0 <= current_offset <= len(state.text):
             current_prefix = state.text[:current_offset]
@@ -3514,9 +3577,17 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             current_prefix = ""
         return current_prefix, current_suffix
 
-    def _final_completion_text(self, req_id, source, completion_text,
-                               cached_filter_reason, state, target,
-                               current_prefix, current_suffix):
+    def _final_completion_text(
+        self,
+        req_id,
+        source,
+        completion_text,
+        cached_filter_reason,
+        state,
+        target,
+        current_prefix,
+        current_suffix,
+    ):
         """Return the text to show and why it was filtered, if it was.
 
         Parameters
@@ -3574,8 +3645,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 filter_reason = "invalid_operator_continuation"
         return final_text, filter_reason
 
-    def _cache_completion_result(self, req_id, filename, cache_key, final_text,
-                                 filter_reason):
+    def _cache_completion_result(
+        self, req_id, filename, cache_key, final_text, filter_reason
+    ):
         """Cache a shown completion; leave filtered empty ones out.
 
         Parameters
@@ -3607,8 +3679,9 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
                 filter_reason,
             )
 
-    def _show_completion_candidate(self, target, final_text, source,
-                                   cache_key, cycle_key, related_terms):
+    def _show_completion_candidate(
+        self, target, final_text, source, cache_key, cycle_key, related_terms
+    ):
         """Score, remember and emit one suggestion for ghost display.
 
         Parameters
@@ -3725,10 +3798,7 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         """
         return [
             f"Requests: {metrics['requests_received']}",
-            (
-                "Shown / accepted: "
-                f"{metrics['shown']} / {metrics['accepted']}"
-            ),
+            ("Shown / accepted: " f"{metrics['shown']} / {metrics['accepted']}"),
             (
                 "Accepted modes: "
                 f"full={metrics['accepted_full']}, "

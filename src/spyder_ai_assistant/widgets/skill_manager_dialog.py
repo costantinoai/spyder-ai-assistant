@@ -51,7 +51,6 @@ from spyder_ai_assistant.utils.skill_install import (
 )
 from spyder_ai_assistant.utils.ui_stylesheet import apply_dialog_theme
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -256,9 +255,7 @@ class SkillManagerDialog(QDialog):
 
     def _selected_records(self):
         """Return the records selected in the visible tab."""
-        return [
-            item.data(RECORD_ROLE) for item in self._current_list().selectedItems()
-        ]
+        return [item.data(RECORD_ROLE) for item in self._current_list().selectedItems()]
 
     def _sync_action_buttons(self):
         """Enable only the actions that make sense for the visible tab.
@@ -348,9 +345,7 @@ class SkillManagerDialog(QDialog):
         Read by the caller after the dialog is accepted; the dialog itself
         writes nothing.
         """
-        return {
-            state: list(records) for state, records in self._decisions.items()
-        }
+        return {state: list(records) for state, records in self._decisions.items()}
 
     def installed_skills(self):
         """Return the skills installed while the dialog was open."""
@@ -410,15 +405,12 @@ class SkillManagerDialog(QDialog):
             return False
 
         self._installed.append(result)
-        message = (
-            f"Installed '{result['name']}'. It is available from the / popup."
-        )
+        message = f"Installed '{result['name']}'. It is available from the / popup."
         if result.get("warnings"):
             message = (
                 f"{message}\n\nIt does not quite follow the skill "
-                f"specification:\n" + "\n".join(
-                    f"  - {warning}" for warning in result["warnings"]
-                )
+                f"specification:\n"
+                + "\n".join(f"  - {warning}" for warning in result["warnings"])
             )
         QMessageBox.information(self, "Skill installed", message)
         logger.info("Installed skill '%s' from %s", result["name"], source)

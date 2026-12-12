@@ -22,7 +22,6 @@ import logging
 import os
 import re
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -260,6 +259,7 @@ def _discover_plugin_marketplace_roots(home):
 
 # --- Parsing ---------------------------------------------------------------
 
+
 def normalize_skill_name(value):
     """Return a skill name in canonical form, or "" when unusable.
 
@@ -312,7 +312,9 @@ def parse_skill_file(path):
         return {
             "frontmatter": {},
             "body": body,
-            "errors": [f"{SKILL_FILENAME} does not start with a '---' frontmatter block"],
+            "errors": [
+                f"{SKILL_FILENAME} does not start with a '---' frontmatter block"
+            ],
         }
 
     # Parse the frontmatter as YAML into a key/value mapping.
@@ -383,9 +385,7 @@ def _parse_frontmatter_yaml(frontmatter_text, body):
         return {
             "frontmatter": {},
             "body": body,
-            "errors": [
-                "PyYAML is not installed, so skill frontmatter cannot be read"
-            ],
+            "errors": ["PyYAML is not installed, so skill frontmatter cannot be read"],
         }
 
     try:
@@ -627,6 +627,7 @@ def find_skill(skills, name):
 
 
 # --- Prompt block ----------------------------------------------------------
+
 
 def build_skill_inventory(record):
     """Return the skill's own files as relative paths, for the prompt block.

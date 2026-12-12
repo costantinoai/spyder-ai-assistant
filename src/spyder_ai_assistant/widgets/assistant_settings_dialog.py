@@ -185,7 +185,9 @@ class AssistantSettingsDialog(QDialog):
 
         # Copies, so later edits in the dialog never reach the caller's data;
         # the settings are normalized once so every value is valid below.
-        self._models = [dict(model) for model in (models or []) if isinstance(model, dict)]
+        self._models = [
+            dict(model) for model in (models or []) if isinstance(model, dict)
+        ]
         self._settings = AssistantSettings.from_mapping(settings).to_conf_dict()
         self._mcp_status = dict(mcp_status or {})
         self._mcp_client_launcher = mcp_client_launcher
@@ -208,12 +210,8 @@ class AssistantSettingsDialog(QDialog):
         # built before the populate/load calls below, so every widget the
         # settings are pushed into already exists.
         tabs.addTab(self._as_scrollable(self._build_chat_tab()), "Chat")
-        tabs.addTab(
-            self._as_scrollable(self._build_completions_tab()), "Completions"
-        )
-        tabs.addTab(
-            self._as_scrollable(self._build_appearance_tab()), "Appearance"
-        )
+        tabs.addTab(self._as_scrollable(self._build_completions_tab()), "Completions")
+        tabs.addTab(self._as_scrollable(self._build_appearance_tab()), "Appearance")
         tabs.addTab(self._as_scrollable(self._build_advanced_tab()), "Advanced")
 
         # Save accepts the dialog; the caller reads selected_settings().
@@ -350,9 +348,7 @@ class AssistantSettingsDialog(QDialog):
         self.ollama_host_note_label = QLabel(local_group)
         self.ollama_host_note_label.setWordWrap(True)
         self.ollama_host_note_label.setVisible(False)
-        self.ollama_host_edit.textChanged.connect(
-            self._refresh_ollama_host_note
-        )
+        self.ollama_host_edit.textChanged.connect(self._refresh_ollama_host_note)
         local_form.addRow("Ollama host", self.ollama_host_edit)
         local_form.addRow("", self.ollama_host_note_label)
         return local_group
@@ -421,7 +417,9 @@ class AssistantSettingsDialog(QDialog):
         # never offer a value the settings would clamp.
         self.chat_temperature_spin = QDoubleSpinBox(chat_group)
         self.chat_temperature_spin.setDecimals(1)
-        self.chat_temperature_spin.setRange(*ASSISTANT_OPTION_RANGES["chat_temperature"])
+        self.chat_temperature_spin.setRange(
+            *ASSISTANT_OPTION_RANGES["chat_temperature"]
+        )
         self.chat_temperature_spin.setSingleStep(0.1)
         self.chat_max_tokens_spin = QSpinBox(chat_group)
         self.chat_max_tokens_spin.setRange(*ASSISTANT_OPTION_RANGES["max_tokens"])
@@ -482,12 +480,12 @@ class AssistantSettingsDialog(QDialog):
             "Puts the selected lines (or the current line) into the chat input "
             "as an @ mention; their text goes to the model when you send."
         )
-        shortcuts_form.addRow("Send selection to chat", self.send_selection_shortcut_edit)
+        shortcuts_form.addRow(
+            "Send selection to chat", self.send_selection_shortcut_edit
+        )
         # The note sits inside the group so it stays attached to the three
         # shortcut rows it qualifies, wherever the group is composed.
-        shortcuts_note = QLabel(
-            "Shortcut changes take effect after restarting Spyder."
-        )
+        shortcuts_note = QLabel("Shortcut changes take effect after restarting Spyder.")
         shortcuts_note.setWordWrap(True)
         shortcuts_form.addRow(shortcuts_note)
         return shortcuts_group
@@ -626,9 +624,7 @@ class AssistantSettingsDialog(QDialog):
             "Stop suggesting as you type. The completion shortcut still "
             "works, and is then the only way to request a suggestion."
         )
-        self.manual_only_checkbox.toggled.connect(
-            self._refresh_ghost_timing_enabled
-        )
+        self.manual_only_checkbox.toggled.connect(self._refresh_ghost_timing_enabled)
         ghost_form.addRow(self.manual_only_checkbox)
         ghost_form.addRow("Idle completion delay", self.idle_delay_spin)
         ghost_form.addRow("Post-accept delay", self.post_accept_delay_spin)
@@ -735,8 +731,7 @@ class AssistantSettingsDialog(QDialog):
 
         self.skill_extra_dirs_edit = QPlainTextEdit(skills_group)
         self.skill_extra_dirs_edit.setPlaceholderText(
-            "One folder per line. Leave empty to use only the standard "
-            "locations."
+            "One folder per line. Leave empty to use only the standard " "locations."
         )
         self.skill_extra_dirs_edit.setMaximumHeight(70)
         skills_form.addRow("Extra skill folders", self.skill_extra_dirs_edit)
@@ -986,6 +981,7 @@ class AssistantSettingsDialog(QDialog):
         """Fill the Pygments style combos with available styles."""
         try:
             from pygments.styles import get_all_styles
+
             styles = sorted(get_all_styles())
         except ImportError:
             # Pygments not installed — offer sensible defaults only
@@ -1092,7 +1088,8 @@ class AssistantSettingsDialog(QDialog):
                     host=self._settings.get("mcp_host", DEFAULT_MCP_HOST),
                     port=self._settings.get("mcp_port", DEFAULT_MCP_PORT),
                 ),
-            ) or ""
+            )
+            or ""
         )
 
         # One sentence, by priority: disabled, running, failed, or waiting.
@@ -1122,7 +1119,9 @@ class AssistantSettingsDialog(QDialog):
                 "launching a client.",
             )
 
-        if bool(status.get("enabled", True)) != bool(self.mcp_enabled_checkbox.isChecked()):
+        if bool(status.get("enabled", True)) != bool(
+            self.mcp_enabled_checkbox.isChecked()
+        ):
             return (
                 False,
                 "Save MCP settings first so Spyder restarts the embedded "
@@ -1165,14 +1164,10 @@ class AssistantSettingsDialog(QDialog):
         try:
             result = launcher(client_id, self.mcp_endpoint_edit.text().strip())
         except Exception as error:
-            self._set_mcp_action_feedback(
-                f"Could not launch {client_label}: {error}"
-            )
+            self._set_mcp_action_feedback(f"Could not launch {client_label}: {error}")
             return False
 
-        self._set_mcp_action_feedback(
-            str(result or f"Launching {client_label}.")
-        )
+        self._set_mcp_action_feedback(str(result or f"Launching {client_label}."))
         return True
 
     def replace_models(self, models):
@@ -1180,12 +1175,15 @@ class AssistantSettingsDialog(QDialog):
         # Remember the current choices so the rebuilt lists keep them.
         current_chat = self.chat_model_combo.currentData() or {}
         current_completion = self.completion_model_combo.currentData() or {}
-        self._models = [dict(model) for model in (models or []) if isinstance(model, dict)]
+        self._models = [
+            dict(model) for model in (models or []) if isinstance(model, dict)
+        ]
         self._populate_model_combos()
         self._select_chat_model(
             preferred_name=str(current_chat.get("name", "") or ""),
             preferred_provider_kind=str(
-                current_chat.get("provider_kind", current_chat.get("provider_id", "")) or ""
+                current_chat.get("provider_kind", current_chat.get("provider_id", ""))
+                or ""
             ),
             preferred_profile_id=str(current_chat.get("profile_id", "") or ""),
         )
@@ -1310,9 +1308,7 @@ class AssistantSettingsDialog(QDialog):
         # An unknown preset leaves the combo on its first entry.
         if preset_index >= 0:
             self.theme_preset_combo.setCurrentIndex(preset_index)
-        self._color_overrides = parse_color_overrides(
-            settings["theme_color_overrides"]
-        )
+        self._color_overrides = parse_color_overrides(settings["theme_color_overrides"])
         self._refresh_color_swatches()
 
         # Appearance settings
@@ -1353,7 +1349,9 @@ class AssistantSettingsDialog(QDialog):
 
     def selected_native_popup_policy(self):
         """Return the popup policy chosen in the Completions tab."""
-        return self.native_popup_policy_combo.currentData() or DEFAULT_NATIVE_POPUP_POLICY
+        return (
+            self.native_popup_policy_combo.currentData() or DEFAULT_NATIVE_POPUP_POLICY
+        )
 
     def _select_chat_model(
         self,
@@ -1396,7 +1394,9 @@ class AssistantSettingsDialog(QDialog):
             if provider_key(payload) == allowed_key
         ]
         if not self._completion_model_payloads:
-            self._completion_model_payloads = [dict(payload) for payload in self._models]
+            self._completion_model_payloads = [
+                dict(payload) for payload in self._models
+            ]
 
         selected_name = str(
             preferred_name
@@ -1459,9 +1459,7 @@ class AssistantSettingsDialog(QDialog):
                 "provider_kind",
                 self._settings.get("chat_provider", "ollama"),
             ),
-            "chat_provider_profile_id": str(
-                chat_payload.get("profile_id", "") or ""
-            ),
+            "chat_provider_profile_id": str(chat_payload.get("profile_id", "") or ""),
             "chat_model": chat_payload.get(
                 "name",
                 self._settings.get("chat_model", ""),
@@ -1535,9 +1533,7 @@ class AssistantSettingsDialog(QDialog):
         return {
             # Theme
             "theme_preset": self.theme_preset_combo.currentData() or "default",
-            "theme_color_overrides": serialize_color_overrides(
-                self._color_overrides
-            ),
+            "theme_color_overrides": serialize_color_overrides(self._color_overrides),
             # Appearance
             "chat_font_family": self.chat_font_combo.currentFont().family(),
             "chat_font_size": int(self.chat_font_size_spin.value()),

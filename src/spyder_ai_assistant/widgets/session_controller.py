@@ -267,8 +267,7 @@ class SessionController:
     def _next_default_title(self):
         """Return the first "Chat N" title not used by an open tab."""
         open_titles = {
-            self._tab_widget.tabText(index)
-            for index in range(self._tab_widget.count())
+            self._tab_widget.tabText(index) for index in range(self._tab_widget.count())
         }
         # Count up from 1 to the first free number.
         number = 1
@@ -462,10 +461,7 @@ class SessionController:
     def create_history_browser_dialog(self):
         """Build the modal history browser for the current persistence scope."""
         # The rows mark which saved sessions are open as tabs.
-        open_session_ids = {
-            session.session_id
-            for session in self.ordered_sessions()
-        }
+        open_session_ids = {session.session_id for session in self.ordered_sessions()}
         rows = build_chat_session_history_rows(
             self._history_sessions,
             open_session_ids=open_session_ids,
@@ -482,11 +478,13 @@ class SessionController:
             )
 
             dialog_factory = SessionHistoryDialog
-        return self._theme_dialog(dialog_factory(
-            rows=rows,
-            scope_info=self.session_scope_info(),
-            parent=self._tab_widget.parent(),
-        ))
+        return self._theme_dialog(
+            dialog_factory(
+                rows=rows,
+                scope_info=self.session_scope_info(),
+                parent=self._tab_widget.parent(),
+            )
+        )
 
     def open_history_browser(self):
         """Open the saved-session history browser and apply one action."""
@@ -584,7 +582,10 @@ class SessionController:
         open_session = self.find_session_by_id(session_id)
         # Only an open tab can be generating; a saved session with no tab
         # compares None with None when idle, which is not "generating".
-        if open_session is not None and open_session is self._generating_session_getter():
+        if (
+            open_session is not None
+            and open_session is self._generating_session_getter()
+        ):
             session = self.active_session
             if session:
                 session.display.append_error(
@@ -638,11 +639,13 @@ class SessionController:
             )
 
             dialog_factory = ExchangeDeleteDialog
-        return self._theme_dialog(dialog_factory(
-            rows=rows,
-            session_title=getattr(session, "title", ""),
-            parent=self._tab_widget.parent(),
-        ))
+        return self._theme_dialog(
+            dialog_factory(
+                rows=rows,
+                session_title=getattr(session, "title", ""),
+                parent=self._tab_widget.parent(),
+            )
+        )
 
     def open_exchange_delete_dialog(self):
         """Open the delete-exchange browser for the active chat tab."""

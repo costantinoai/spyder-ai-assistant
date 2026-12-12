@@ -53,8 +53,13 @@ def run_bounded_command(command, *, max_bytes, timeout, env=None, cwd=None):
     # (including grandchildren) can be killed at once; on Windows hide its
     # console window. stderr is merged into stdout so one limit covers both.
     process = subprocess.Popen(
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, bufsize=0, env=env, cwd=cwd,
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=0,
+        env=env,
+        cwd=cwd,
         start_new_session=os.name == "posix",
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )

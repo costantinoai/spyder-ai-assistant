@@ -43,8 +43,7 @@ MAX_RUNTIME_TOOL_CALLS_PER_TURN = 4
 # has to accept the name. Whether the model is told about it, and whether a
 # request for it is honoured, both follow the setting.
 REQUESTABLE_TOOL_NAMES = (
-    RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES
-    + PROJECT_EDIT_TOOL_NAMES
+    RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES + PROJECT_EDIT_TOOL_NAMES
 )
 
 # A whole reply that is exactly one request block with a JSON object inside;
@@ -121,7 +120,7 @@ def build_project_edit_instructions():
         "- To create a new file, send an empty `old_text` and the whole "
         "file as `new_text`.\n"
         "- The request is JSON: write newlines inside the strings as \\n "
-        "and double quotes as \\\".\n"
+        'and double quotes as \\".\n'
         "The user is shown the change and decides. Nothing is written "
         "unless they approve it, and they may approve only part of it; you "
         "are told the outcome. Propose one edit per request, read a file "
@@ -130,8 +129,9 @@ def build_project_edit_instructions():
     )
 
 
-def build_runtime_bridge_instructions(include_project_tools=True,
-                                      include_project_edits=False):
+def build_runtime_bridge_instructions(
+    include_project_tools=True, include_project_edits=False
+):
     """Return the internal system-prompt instructions for runtime access.
 
     ``include_project_edits`` adds the section about proposing file edits.
@@ -254,9 +254,7 @@ def parse_runtime_request(text):
     if args is None:
         args = {}
     if not isinstance(args, dict):
-        return _invalid_request(
-            "Runtime request args must be a JSON object.", stripped
-        )
+        return _invalid_request("Runtime request args must be a JSON object.", stripped)
 
     return {
         "valid": True,
@@ -396,7 +394,9 @@ def _format_project_payload(payload):
             lines.append(f"{key} ({len(value)}):")
             for item in value:
                 if isinstance(item, dict):
-                    lines.append("  " + " | ".join(f"{k}: {v}" for k, v in item.items()))
+                    lines.append(
+                        "  " + " | ".join(f"{k}: {v}" for k, v in item.items())
+                    )
                 else:
                     lines.append(f"  {item}")
         # Multi-line text (file content, diffs) is kept as a block under

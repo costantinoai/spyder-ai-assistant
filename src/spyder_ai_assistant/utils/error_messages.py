@@ -155,6 +155,7 @@ def describe_provider_failure(
 
     # A URL that cannot even be parsed: the settings are wrong.
     import httpx
+
     if isinstance(error, httpx.InvalidURL):
         return (
             f"{provider_label} has an invalid endpoint{where}. "

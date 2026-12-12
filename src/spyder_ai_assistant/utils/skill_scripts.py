@@ -37,7 +37,6 @@ from spyder_ai_assistant.utils.chat_persistence import current_timestamp
 from spyder_ai_assistant.utils.project_files import resolve_project_path
 from spyder_ai_assistant.utils.skill_library import IGNORED_ENTRY_NAMES
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -68,6 +67,7 @@ class SkillScriptError(Exception):
 
 
 # --- the trust store ------------------------------------------------------
+
 
 def default_trust_path():
     """Return the path of the approvals file.
@@ -286,6 +286,7 @@ def record_script_trust(state, absolute_path, digest, skill_name=""):
 
 # --- resolving a request --------------------------------------------------
 
+
 def resolve_skill_script(record, relative, arguments=()):
     """Return everything needed to ask about, and then run, one script.
 
@@ -378,9 +379,7 @@ def _resolve_skill_root(record):
     # Prefer the folder the skill was resolved to, else the listed one.
     root = record.get("resolved_directory") or record.get("directory") or ""
     if not root or not os.path.isdir(root):
-        raise SkillScriptError(
-            f"The skill directory {root} is no longer available."
-        )
+        raise SkillScriptError(f"The skill directory {root} is no longer available.")
     return os.path.realpath(root)
 
 
@@ -506,9 +505,7 @@ def _normalize_arguments(arguments):
             if isinstance(item, (str, int, float, bool)):
                 normalized.append(str(item))
             else:
-                raise SkillScriptError(
-                    "Script arguments must be strings or numbers."
-                )
+                raise SkillScriptError("Script arguments must be strings or numbers.")
         return normalized
     raise SkillScriptError("Script arguments must be a list.")
 

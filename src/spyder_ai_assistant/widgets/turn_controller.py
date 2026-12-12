@@ -155,7 +155,9 @@ class TurnController:
         """
         # A resumed turn keeps the notices of the turn it continues.
         previous = self._pending_turn
-        resumed = bool(tool_calls) and previous is not None and previous.session is session
+        resumed = (
+            bool(tool_calls) and previous is not None and previous.session is session
+        )
         # Mark the session as generating and start the turn's state.
         self._generating = True
         self._generating_session = session
@@ -255,8 +257,11 @@ class TurnController:
                 session.display.discard_assistant_message()
                 # Its own action, so the caller closes the exchange with
                 # close_turn_at_limit instead of leaving the prompt dangling.
-                return ("limit", "The model kept requesting tools after "
-                        "reaching the turn limit. Try another prompt or model.")
+                return (
+                    "limit",
+                    "The model kept requesting tools after "
+                    "reaching the turn limit. Try another prompt or model.",
+                )
             request_messages = self.handle_runtime_request(runtime_request, session)
             if request_messages is PENDING_RUNTIME_REQUEST:
                 return ("runtime_pending", None)
@@ -333,10 +338,14 @@ class TurnController:
         """
         # Too many tool calls in this turn: the model must answer now.
         if self._pending_turn.tool_calls >= MAX_RUNTIME_TOOL_CALLS_PER_TURN:
-            return {"ok": False, "payload": {}, "error": (
-                "Runtime inspection limit reached for this turn. "
-                "Answer with the available information."
-            )}
+            return {
+                "ok": False,
+                "payload": {},
+                "error": (
+                    "Runtime inspection limit reached for this turn. "
+                    "Answer with the available information."
+                ),
+            }
 
         # A request the parser could not read is refused with its error.
         if not runtime_request.get("valid"):
@@ -553,7 +562,9 @@ class TurnController:
         # The turn's notices plus the error, shown now and saved with the entry.
         notices = self.turn_notices() + [{"level": "error", "text": message}]
         session.display.append_error(message)
-        session.messages.append({"role": "assistant", "content": "", "notices": notices})
+        session.messages.append(
+            {"role": "assistant", "content": "", "notices": notices}
+        )
         session.touch()
 
     def finish_turn(self):
