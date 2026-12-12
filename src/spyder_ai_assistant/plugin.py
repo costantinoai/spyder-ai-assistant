@@ -176,6 +176,11 @@ class _ManualCompletionShortcutFilter(QObject):
         return True
 
 
+def _lower_first(text):
+    """Return ``text`` with its first letter in lower case, to go mid-sentence."""
+    return text[:1].lower() + text[1:]
+
+
 class AIChatPlugin(SpyderDockablePlugin):
     """SpyderDockablePlugin that provides the AI Chat pane.
 
@@ -704,9 +709,10 @@ class AIChatPlugin(SpyderDockablePlugin):
             on_result(
                 self._project_tools.error_result(
                     TOOL_PROJECT_PROPOSE_EDIT,
-                    f"The edit to {proposal['relative']} was accepted but not "
-                    f"applied: {error} Read the file again before proposing "
-                    "another edit.",
+                    # Read after "not applied:" in the transcript notice,
+                    # so it continues that sentence instead of repeating it.
+                    f"it was accepted, but {_lower_first(str(error))} Read "
+                    "the file again before proposing another edit.",
                     root=root,
                 )
             )

@@ -106,13 +106,21 @@ class TurnController:
         *,
         tool_calls=0,
     ):
-        """Start one assistant turn using already prepared messages."""
+        """Start one assistant turn using already prepared messages.
+
+        ``tool_calls`` above zero means the same turn resumes after a tool
+        call: its notices carry over, so the reply it ends with is saved with
+        everything the turn showed. A new prompt starts with none.
+        """
+        previous = self._pending_turn
+        resumed = bool(tool_calls) and previous is not None and previous.session is session
         self._generating = True
         self._generating_session = session
         self._pending_turn = ChatTurnState(
             session=session,
             request_messages=list(request_messages),
             tool_calls=tool_calls,
+            notices=list(previous.notices) if resumed else [],
         )
         self._send_chat_emitter(
             provider,
