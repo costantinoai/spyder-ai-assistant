@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from spyder.config.base import get_conf_path
-
+from spyder_ai_assistant.utils.config_files import spyder_conf_path, write_json_atomic
 from spyder_ai_assistant.utils.chat_inference import (
     make_chat_inference_record,
 )
@@ -59,7 +57,7 @@ def get_chat_session_storage_path(project_path=None):
     # Each project keeps its chats inside its own .spyproject folder.
     if project_path:
         return Path(project_path) / PROJECT_CHAT_STATE_RELATIVE_PATH
-    return Path(get_conf_path(GLOBAL_CHAT_STATE_FILENAME))
+    return Path(spyder_conf_path(GLOBAL_CHAT_STATE_FILENAME))
 
 
 def make_chat_session_record(
@@ -379,21 +377,7 @@ def save_chat_session_state(storage_path, state):
         "history": merge_chat_session_history(sessions, history_source),
     }
 
-    # Write to a temporary file, then swap it in, so a crash mid-write never
-    # leaves a half-written chat file.
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path = path.with_name(f"{path.name}.tmp")
-        temp_path.write_text(
-            json.dumps(normalized_state, indent=2),
-            encoding="utf-8",
-        )
-        os.replace(temp_path, path)
-    except OSError as error:
-        logger.warning("Failed to save chat session state to %s: %s", path, error)
-        return False
-
-    return True
+    return write_json_atomic(path, normalized_state, "chat session state")
 
 
 def _normalize_active_index(value):

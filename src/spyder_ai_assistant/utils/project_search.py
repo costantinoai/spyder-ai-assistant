@@ -13,7 +13,7 @@ import sys
 from spyder_ai_assistant.utils.project_tools import ProjectToolsService
 
 
-def main():
+def serve_search_request():
     """Run one bounded search request read from standard input.
 
     Returns
@@ -55,4 +55,4 @@ def main():
 
 # Run as ``python -m spyder_ai_assistant.utils.project_search``.
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(serve_search_request())

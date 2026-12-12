@@ -7,17 +7,10 @@ messages can be read after a session without Spyder's console.
 from __future__ import annotations
 
 import logging
-import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-# Spyder knows where its configuration folder is; outside Spyder (tests,
-# scripts) the import fails and the log path is built by hand instead.
-try:
-    from spyder.config.base import get_conf_path
-except Exception:  # pragma: no cover - fallback outside Spyder envs
-    get_conf_path = None
-
+from spyder_ai_assistant.utils.config_files import spyder_conf_path
 
 # Logger of the whole package, the name that marks our file handler, and the
 # log file's name inside the configuration folder.
@@ -32,22 +25,9 @@ def _resolve_log_path():
     Returns
     -------
     pathlib.Path
-        The log file in Spyder's configuration folder, or in the standard
-        ``spyder-py3`` configuration folder when Spyder cannot say where it is.
+        The log file in Spyder's configuration folder.
     """
-    # Prefer the folder Spyder itself reports.
-    if get_conf_path is not None:
-        try:
-            return Path(get_conf_path(_LOG_FILENAME))
-        except Exception:
-            # Spyder could not give a path; build it by hand below.
-            pass
-
-    # Follow the XDG convention when set, else the usual ~/.config location.
-    config_home = os.environ.get("XDG_CONFIG_HOME")
-    if config_home:
-        return Path(config_home) / "spyder-py3" / _LOG_FILENAME
-    return Path.home() / ".config" / "spyder-py3" / _LOG_FILENAME
+    return Path(spyder_conf_path(_LOG_FILENAME))
 
 
 def configure_package_logging(level=logging.INFO):

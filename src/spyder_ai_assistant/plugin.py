@@ -704,7 +704,15 @@ class AIChatPlugin(SpyderDockablePlugin):
         logger.info("Running project tool %s on a worker thread", prepared.tool)
         self._background_tools.submit(
             partial(self._project_tools.run_prepared, prepared),
-            partial(self._deliver_project_tool_result, prepared, on_result),
+            partial(
+                self._deliver_tool_result,
+                "Project tool",
+                prepared.tool,
+                partial(
+                    self._project_tools.error_result, prepared.tool, root=prepared.root
+                ),
+                on_result,
+            ),
         )
 
     def _request_project_edit(self, request, on_result):
@@ -905,26 +913,16 @@ class AIChatPlugin(SpyderDockablePlugin):
         )
         self._background_tools.submit(
             partial(self._skill_tools.run_prepared, prepared),
-            partial(self._deliver_skill_tool_result, prepared, on_result),
-        )
-
-    def _deliver_skill_tool_result(self, prepared, on_result, output, error):
-        """Hand one worker's skill-tool outcome back to the chat turn."""
-        if error is not None:
-            logger.error(
-                "Skill tool %s failed on its worker thread: %s",
+            partial(
+                self._deliver_tool_result,
+                "Skill tool",
                 prepared.tool,
-                error,
-            )
-            on_result(
-                self._skill_tools.error_result(
-                    prepared.tool,
-                    f"{prepared.tool} failed: {error}",
-                    root=prepared.root,
-                )
-            )
-            return
-        on_result(output)
+                partial(
+                    self._skill_tools.error_result, prepared.tool, root=prepared.root
+                ),
+                on_result,
+            ),
+        )
 
     def _request_skill_script_run(self, request, on_result):
         """Ask the user about one script, then run it if they agree.
@@ -1090,26 +1088,18 @@ class AIChatPlugin(SpyderDockablePlugin):
 
         self._background_tools.submit(
             run_skill_script,
-            partial(self._deliver_skill_script_result, resolved, on_result),
-        )
-
-    def _deliver_skill_script_result(self, resolved, on_result, output, error):
-        """Hand one script run's outcome back to the chat turn."""
-        if error is not None:
-            logger.error(
-                "Skill script %s failed on its worker thread: %s",
+            partial(
+                self._deliver_tool_result,
+                "Skill script",
                 resolved["relative"],
-                error,
-            )
-            on_result(
-                self._skill_tools.error_result(
+                partial(
+                    self._skill_tools.error_result,
                     TOOL_SKILL_RUN_SCRIPT,
-                    f"{resolved['relative']} failed: {error}",
                     root=resolved["root"],
-                )
-            )
-            return
-        on_result(output)
+                ),
+                on_result,
+            ),
+        )
 
     def _resolve_active_skill_record(self):
         """Return the skill attached to the active chat tab, or None.
@@ -1122,21 +1112,32 @@ class AIChatPlugin(SpyderDockablePlugin):
             return None
         return widget.active_skill_record()
 
-    def _deliver_project_tool_result(self, prepared, on_result, output, error):
-        """Hand one worker's project-tool outcome back to the chat turn."""
+    def _deliver_tool_result(
+        self, label, subject, make_error, on_result, output, error
+    ):
+        """Hand one worker's tool outcome back to the chat turn.
+
+        Shared by project tools, skill tools and skill scripts: a worker that
+        raised becomes a tool error result, anything else is passed on as is.
+
+        Parameters
+        ----------
+        label : str
+            What ran, for the log (``"Project tool"``, ``"Skill script"``).
+        subject : str
+            The tool name or script path, for the log and the error text.
+        make_error : callable
+            ``make_error(message)`` builds the error result of that tool.
+        on_result : callable
+            Receives the result.
+        output : dict or None
+            The worker's result when it finished.
+        error : Exception or None
+            The worker's exception when it raised.
+        """
         if error is not None:
-            logger.error(
-                "Project tool %s failed on its worker thread: %s",
-                prepared.tool,
-                error,
-            )
-            on_result(
-                self._project_tools.error_result(
-                    prepared.tool,
-                    f"{prepared.tool} failed: {error}",
-                    root=prepared.root,
-                )
-            )
+            logger.error("%s %s failed on its worker thread: %s", label, subject, error)
+            on_result(make_error(f"{subject} failed: {error}"))
             return
         on_result(output)
 

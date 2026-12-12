@@ -22,6 +22,8 @@ import logging
 import os
 import re
 
+from spyder_ai_assistant.utils.config_files import spyder_conf_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -133,18 +135,9 @@ def default_install_dir():
     tool's configuration: the plugin reads Claude's, Codex's and OpenCode's
     skill directories but never writes to them.
 
-    Mirrors the fallback in ``utils.logging``: Spyder's own config path when
-    Spyder is importable, and the conventional location otherwise, so the
-    function still answers outside a running Spyder (tests, tooling).
+    The folder lives in Spyder's configuration folder (``spyder_conf_path``).
     """
-    try:
-        from spyder.config.base import get_conf_path
-
-        return os.path.join(get_conf_path(), "ai-assistant-skills")
-    except Exception:  # pragma: no cover - only without a Spyder install
-        return os.path.expanduser(
-            os.path.join("~", ".config", "spyder-py3", "ai-assistant-skills")
-        )
+    return spyder_conf_path("ai-assistant-skills")
 
 
 def discover_skill_roots(

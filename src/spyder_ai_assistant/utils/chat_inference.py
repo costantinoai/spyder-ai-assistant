@@ -73,6 +73,31 @@ def normalize_chat_temperature(value):
     return round(normalized, 2)
 
 
+def _normalize_override(value, normalize):
+    """Return one per-tab override passed through ``normalize``, or ``None``.
+
+    Parameters
+    ----------
+    value : object
+        The tab's stored override; empty or ``None`` means no override.
+    normalize : callable
+        The setting's own normalizer (clamping and rounding).
+
+    Returns
+    -------
+    object or None
+        ``normalize(value)``, or ``None`` when the tab has no valid override
+        and the global default applies.
+    """
+    # An empty value means the tab uses the global default.
+    if value in (None, ""):
+        return None
+    # An invalid value is treated as no override rather than as the default.
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return normalize(value)
+
+
 def normalize_chat_temperature_override(value):
     """Return one normalized per-tab temperature override or ``None``.
 
@@ -87,13 +112,7 @@ def normalize_chat_temperature_override(value):
         The normalized temperature, or ``None`` when the tab has no valid
         override and the global default applies.
     """
-    # An empty value means the tab uses the global default.
-    if value in (None, ""):
-        return None
-    # An invalid value is treated as no override rather than as the default.
-    if not isinstance(value, (int, float)) or not math.isfinite(value):
-        return None
-    return normalize_chat_temperature(value)
+    return _normalize_override(value, normalize_chat_temperature)
 
 
 def normalize_chat_max_tokens(value):
@@ -133,13 +152,7 @@ def normalize_chat_max_tokens_override(value):
         The clamped token limit, or ``None`` when the tab has no valid
         override and the global default applies.
     """
-    # An empty value means the tab uses the global default.
-    if value in (None, ""):
-        return None
-    # An invalid value is treated as no override.
-    if not isinstance(value, (int, float)) or not math.isfinite(value):
-        return None
-    return normalize_chat_max_tokens(value)
+    return _normalize_override(value, normalize_chat_max_tokens)
 
 
 def make_chat_inference_record(temperature_override=None, max_tokens_override=None):

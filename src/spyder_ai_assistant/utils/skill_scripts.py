@@ -34,6 +34,7 @@ import os
 import sys
 
 from spyder_ai_assistant.utils.chat_persistence import current_timestamp
+from spyder_ai_assistant.utils.config_files import spyder_conf_path, write_json_atomic
 from spyder_ai_assistant.utils.project_files import resolve_project_path
 from spyder_ai_assistant.utils.skill_library import IGNORED_ENTRY_NAMES
 
@@ -80,15 +81,7 @@ def default_trust_path():
     str
         The file's path in Spyder's configuration folder.
     """
-    # Spyder's own config folder; without Spyder, its usual location.
-    try:
-        from spyder.config.base import get_conf_path
-
-        return get_conf_path(SKILL_SCRIPT_TRUST_FILENAME)
-    except Exception:  # pragma: no cover - only without a Spyder install
-        return os.path.expanduser(
-            os.path.join("~", ".config", "spyder-py3", SKILL_SCRIPT_TRUST_FILENAME)
-        )
+    return spyder_conf_path(SKILL_SCRIPT_TRUST_FILENAME)
 
 
 def empty_trust_state():
@@ -186,22 +179,10 @@ def save_trust_state(state, path=None):
     bool
         True when the file was written.
     """
-    # Write a temporary file first and rename it over the target, so a crash
-    # never leaves a half-written approvals file.
     target = path or default_trust_path()
-    normalized = _normalize_trust_state(state or {})
-    temp_path = f"{target}.tmp"
-
-    try:
-        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-        with open(temp_path, "w", encoding="utf-8") as handle:
-            json.dump(normalized, handle, indent=2)
-        os.replace(temp_path, target)
-    except OSError as error:
-        logger.warning("Failed to save skill script approvals to %s: %s", target, error)
-        return False
-
-    return True
+    return write_json_atomic(
+        target, _normalize_trust_state(state or {}), "skill script approvals"
+    )
 
 
 def script_digest(absolute_path):

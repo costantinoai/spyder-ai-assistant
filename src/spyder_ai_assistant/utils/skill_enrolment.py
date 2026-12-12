@@ -23,9 +23,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 
 from spyder_ai_assistant.utils.chat_persistence import current_timestamp
+from spyder_ai_assistant.utils.config_files import spyder_conf_path, write_json_atomic
 from spyder_ai_assistant.utils.skill_library import INSTALL_SOURCE_LABEL
 
 logger = logging.getLogger(__name__)
@@ -58,15 +58,7 @@ def default_enrolment_path():
     str
         The file's path in Spyder's configuration folder.
     """
-    # Spyder's own config folder; without Spyder, its usual location.
-    try:
-        from spyder.config.base import get_conf_path
-
-        return get_conf_path(SKILL_ENROLMENT_FILENAME)
-    except Exception:  # pragma: no cover - only without a Spyder install
-        return os.path.expanduser(
-            os.path.join("~", ".config", "spyder-py3", SKILL_ENROLMENT_FILENAME)
-        )
+    return spyder_conf_path(SKILL_ENROLMENT_FILENAME)
 
 
 def empty_enrolment_state():
@@ -172,21 +164,10 @@ def save_enrolment_state(state, path=None):
     bool
         True when the file was written.
     """
-    # Write a temporary file first and rename it over the target.
     target = path or default_enrolment_path()
-    normalized = _normalize_enrolment_state(state or {})
-    temp_path = f"{target}.tmp"
-
-    try:
-        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-        with open(temp_path, "w", encoding="utf-8") as handle:
-            json.dump(normalized, handle, indent=2)
-        os.replace(temp_path, target)
-    except OSError as error:
-        logger.warning("Failed to save skill enrolment to %s: %s", target, error)
-        return False
-
-    return True
+    return write_json_atomic(
+        target, _normalize_enrolment_state(state or {}), "skill enrolment"
+    )
 
 
 def skill_key(record):

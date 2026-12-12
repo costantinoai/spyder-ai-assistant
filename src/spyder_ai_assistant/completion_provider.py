@@ -3032,40 +3032,23 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
         # ``_build_status_payload``).
         return f"AI: {label}"
 
-    @on_conf_change(option="ollama_host")
-    def on_host_changed(self, value):
-        """Update completion backend settings when the Ollama host changes."""
-        del value
-        self._on_completion_backend_changed()
+    @on_conf_change(
+        option=[
+            "ollama_host",
+            "chat_provider",
+            "chat_provider_profile_id",
+            "provider_profiles",
+            "openai_compatible_base_url",
+            "openai_compatible_api_key",
+        ]
+    )
+    def on_completion_backend_option_changed(self, _option, _value):
+        """Refresh the completion backend when a setting it is built from changes.
 
-    @on_conf_change(option="chat_provider")
-    def on_chat_provider_changed(self, value):
-        """Refresh completions when the active provider kind changes."""
-        del value
-        self._on_completion_backend_changed()
-
-    @on_conf_change(option="chat_provider_profile_id")
-    def on_chat_provider_profile_id_changed(self, value):
-        """Refresh completions when the selected provider profile changes."""
-        del value
-        self._on_completion_backend_changed()
-
-    @on_conf_change(option="provider_profiles")
-    def on_provider_profiles_changed(self, value):
-        """Refresh completions when provider profiles are edited."""
-        del value
-        self._on_completion_backend_changed()
-
-    @on_conf_change(option="openai_compatible_base_url")
-    def on_openai_compatible_base_url_changed(self, value):
-        """Refresh completions when the legacy compatible endpoint changes."""
-        del value
-        self._on_completion_backend_changed()
-
-    @on_conf_change(option="openai_compatible_api_key")
-    def on_openai_compatible_api_key_changed(self, value):
-        """Refresh completions when the compatible API key changes."""
-        del value
+        The Ollama host, the active provider kind, the selected profile, the
+        profile list and the OpenAI-compatible endpoint and key all decide
+        which backend serves completions, so any of them rebuilds it.
+        """
         self._on_completion_backend_changed()
 
     @on_conf_change(option="completion_model")

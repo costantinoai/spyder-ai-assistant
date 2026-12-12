@@ -7,6 +7,7 @@ import difflib
 import hashlib
 import re
 
+from spyder_ai_assistant.utils.coerce import one_line_preview
 from spyder_ai_assistant.utils.text_positions import python_index, utf16_length
 
 # Insert the code at the cursor, or replace the current selection with it.
@@ -426,8 +427,8 @@ def build_code_apply_plan(
         "selection_start": selection_start,
         "selection_end": selection_end,
         "selection_text": selection_text,
-        "selection_preview": preview_text(selection_text),
-        "code_preview": preview_text(code),
+        "selection_preview": one_line_preview(selection_text, MAX_APPLY_PREVIEW_CHARS),
+        "code_preview": one_line_preview(code, MAX_APPLY_PREVIEW_CHARS),
         "document_text": document_text,
         "updated_text": updated_text,
         "diff_text": build_code_apply_diff(document_text, updated_text, context_lines),
@@ -659,15 +660,6 @@ def apply_reviewed_change(editor, code, plan, hunks, accepted):
         return apply_code_plan(editor, code, plan)
     apply_hunks_to_editor(editor, plan["document_text"], hunks, accepted)
     return APPLY_OUTCOME_PARTIAL
-
-
-def preview_text(text, limit=MAX_APPLY_PREVIEW_CHARS):
-    """Return a bounded one-line preview of some code or selection text."""
-    # Collapse all whitespace to single spaces, then cut at the limit.
-    normalized = " ".join(str(text or "").split())
-    if len(normalized) <= limit:
-        return normalized
-    return normalized[:limit].rstrip() + "..."
 
 
 def _clamp_index(index, length):

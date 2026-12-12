@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import copy
+from functools import partial
 from itertools import islice
 import logging
 import re
@@ -26,7 +27,7 @@ from qtpy.QtCore import QObject, Signal
 
 from spyder.config.base import CHECK_ALL, EXCLUDED_NAMES
 
-from spyder_ai_assistant.utils.coerce import bounded_int
+from spyder_ai_assistant.utils.coerce import bounded_int, one_line_preview
 from spyder_ai_assistant.utils.tool_protocol import (
     NO_ACTIVE_CONSOLE_MESSAGE,
     TOOL_RUNTIME_EXECUTE_CODE,
@@ -380,13 +381,13 @@ class RuntimeContextService(QObject):
         self._ipython_console_plugin = ipython_console_plugin
 
         ipython_console_plugin.sig_shellwidget_created.connect(
-            self._on_shellwidget_created
+            self._on_shellwidget_current
         )
         ipython_console_plugin.sig_shellwidget_deleted.connect(
             self._on_shellwidget_deleted
         )
         ipython_console_plugin.sig_shellwidget_changed.connect(
-            self._on_shellwidget_changed
+            self._on_shellwidget_current
         )
         ipython_console_plugin.sig_shellwidget_errored.connect(
             self._on_shellwidget_errored
@@ -412,9 +413,9 @@ class RuntimeContextService(QObject):
         plugin = self._ipython_console_plugin
         if plugin is not None:
             try:
-                plugin.sig_shellwidget_created.disconnect(self._on_shellwidget_created)
+                plugin.sig_shellwidget_created.disconnect(self._on_shellwidget_current)
                 plugin.sig_shellwidget_deleted.disconnect(self._on_shellwidget_deleted)
-                plugin.sig_shellwidget_changed.disconnect(self._on_shellwidget_changed)
+                plugin.sig_shellwidget_changed.disconnect(self._on_shellwidget_current)
                 plugin.sig_shellwidget_errored.disconnect(self._on_shellwidget_errored)
             except Exception:
                 pass
@@ -704,13 +705,16 @@ class RuntimeContextService(QObject):
 
     # --- Qt signal handlers -------------------------------------------------
 
-    def _on_shellwidget_created(self, shellwidget):
-        """Track a new console and make it the current one.
+    def _on_shellwidget_current(self, shellwidget):
+        """Track a console and make it the current one.
+
+        Connected to both console creation and the user switching console
+        tabs: either way this console is now the one to answer for.
 
         Parameters
         ----------
         shellwidget : object
-            The console Spyder just created.
+            The console Spyder just created or switched to.
         """
         self._track_shellwidget(shellwidget)
         self._switch_current_shellwidget(shellwidget)
@@ -737,17 +741,6 @@ class RuntimeContextService(QObject):
         # Tell the UI that the target list and the context changed.
         self._emit_shell_targets_changed()
         self._emit_current_context_changed()
-
-    def _on_shellwidget_changed(self, shellwidget):
-        """Follow the user switching to another console tab.
-
-        Parameters
-        ----------
-        shellwidget : object
-            The console that became current.
-        """
-        self._track_shellwidget(shellwidget)
-        self._switch_current_shellwidget(shellwidget)
 
     def _on_shellwidget_errored(self, shellwidget):
         """Mark a console whose kernel failed to start as errored.
@@ -1624,7 +1617,9 @@ class RuntimeContextService(QObject):
             "hidden": hidden,
             "queued": False,
             "submitted_chars": len(code),
-            "submitted_code_preview": _preview_runtime_code(code),
+            "submitted_code_preview": one_line_preview(
+                code, MAX_RUNTIME_EXECUTE_PREVIEW_CHARS
+            ),
         }
 
         # Refuse code that is empty or too large, or a console that cannot
@@ -2237,26 +2232,6 @@ def summarize_console_text(console_text):
     }
 
 
-def _preview_runtime_code(code):
-    """Return one bounded preview of submitted runtime code.
-
-    Parameters
-    ----------
-    code : str or None
-        The submitted code.
-
-    Returns
-    -------
-    str
-        The code on one line (whitespace collapsed), cut to
-        ``MAX_RUNTIME_EXECUTE_PREVIEW_CHARS`` with an ellipsis.
-    """
-    normalized = " ".join(str(code or "").split())
-    if len(normalized) <= MAX_RUNTIME_EXECUTE_PREVIEW_CHARS:
-        return normalized
-    return normalized[:MAX_RUNTIME_EXECUTE_PREVIEW_CHARS].rstrip() + "..."
-
-
 def build_runtime_variable_summaries(namespace_view, var_properties):
     """Build structured summaries from Spyder namespace-view state.
 
@@ -2520,10 +2495,10 @@ def summarize_runtime_value(value, kind="", fallback_type=""):
         shape, length, dtype, preview, range, channels, as they apply).
     """
     # pandas objects first, recognised by name so pandas is not imported.
-    if _is_pandas_dataframe(value):
+    if _is_pandas_type(value, "DataFrame"):
         return _summarize_dataframe_value(value, fallback_type)
 
-    if _is_pandas_series(value):
+    if _is_pandas_type(value, "Series"):
         return _summarize_series_value(value, fallback_type)
 
     # Anything with shape, dtype and size (numpy arrays and look-alikes).
@@ -3217,23 +3192,8 @@ def _clip_runtime_section(section, max_chars):
     return clipped
 
 
-def _clip_preview(preview):
-    """Collapse a value preview to one line of at most the preview budget.
-
-    Parameters
-    ----------
-    preview : object
-        The preview; converted with ``str``.
-
-    Returns
-    -------
-    str
-        One line, cut to ``MAX_RUNTIME_PREVIEW_CHARS`` with an ellipsis.
-    """
-    preview = " ".join(str(preview or "").split())
-    if len(preview) <= MAX_RUNTIME_PREVIEW_CHARS:
-        return preview
-    return preview[:MAX_RUNTIME_PREVIEW_CHARS].rstrip() + "..."
+# Variable previews are cut to the runtime preview budget.
+_clip_preview = partial(one_line_preview, limit=MAX_RUNTIME_PREVIEW_CHARS)
 
 
 def _extract_traceback_code_line(lines, index):
@@ -3337,42 +3297,24 @@ def _summarize_live_value(value):
     return _clip_preview(repr(value))
 
 
-def _is_pandas_dataframe(value):
-    """Return whether a value is a pandas DataFrame, without importing pandas.
+def _is_pandas_type(value, class_name):
+    """Return whether a value is a pandas object of one class, without importing pandas.
 
     Parameters
     ----------
     value : object
         The value.
+    class_name : str
+        The pandas class, such as ``"DataFrame"`` or ``"Series"``.
 
     Returns
     -------
     bool
-        True when its class is named DataFrame and comes from pandas.
+        True when its class has that name and comes from pandas.
     """
     value_type = type(value)
     return (
-        value_type.__name__ == "DataFrame"
-        and value_type.__module__.split(".", 1)[0] == "pandas"
-    )
-
-
-def _is_pandas_series(value):
-    """Return whether a value is a pandas Series, without importing pandas.
-
-    Parameters
-    ----------
-    value : object
-        The value.
-
-    Returns
-    -------
-    bool
-        True when its class is named Series and comes from pandas.
-    """
-    value_type = type(value)
-    return (
-        value_type.__name__ == "Series"
+        value_type.__name__ == class_name
         and value_type.__module__.split(".", 1)[0] == "pandas"
     )
 
