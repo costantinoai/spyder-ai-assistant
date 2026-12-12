@@ -17,7 +17,10 @@ from spyder_ai_assistant.utils.code_apply import (
     build_code_apply_plan,
     document_sha256,
 )
-from spyder_ai_assistant.utils.spyder_plugins import safe_get_plugin
+from spyder_ai_assistant.utils.spyder_plugins import (
+    resolve_editor_target,
+    safe_get_plugin,
+)
 
 logger = logging.getLogger(__name__)
 BRIDGE_REQUEST_TIMEOUT_SECS = 30.0
@@ -219,7 +222,7 @@ class SpyderMCPBridge(QObject):
         selection_end=None,
     ):
         editor_plugin = self._get_plugin(Plugins.Editor)
-        target = self._resolve_editor_target(editor_plugin, filename=filename)
+        target = resolve_editor_target(editor_plugin, filename=filename)
         if target["editor"] is None:
             return {
                 "ok": False,
@@ -293,7 +296,7 @@ class SpyderMCPBridge(QObject):
             }
 
         editor_plugin = self._get_plugin(Plugins.Editor)
-        target = self._resolve_editor_target(editor_plugin, filename=filename)
+        target = resolve_editor_target(editor_plugin, filename=filename)
         if target["editor"] is None:
             return {
                 "ok": False,
@@ -374,70 +377,6 @@ class SpyderMCPBridge(QObject):
     def _get_plugin(self, plugin_name):
         """Return one optional Spyder plugin without raising."""
         return safe_get_plugin(self._plugin, plugin_name)
-
-    def _resolve_editor_target(self, editor_plugin, filename=""):
-        """Return the current or explicitly addressed Spyder editor."""
-        if editor_plugin is None:
-            return {
-                "editor": None,
-                "filename": str(filename or "").strip(),
-                "error": "Spyder's Editor plugin is not available.",
-            }
-
-        requested_filename = str(filename or "").strip()
-        if requested_filename:
-            normalized_filename = os.path.abspath(requested_filename)
-            editor = None
-            try:
-                editor = editor_plugin.get_codeeditor_for_filename(normalized_filename)
-            except Exception:
-                editor = None
-
-            if editor is None and os.path.isfile(normalized_filename):
-                try:
-                    editor_plugin.load_edit(normalized_filename)
-                except Exception:
-                    editor = None
-                else:
-                    try:
-                        editor = editor_plugin.get_codeeditor_for_filename(
-                            normalized_filename
-                        )
-                    except Exception:
-                        editor = None
-
-            if editor is None:
-                return {
-                    "editor": None,
-                    "filename": normalized_filename,
-                    "error": (
-                        "The requested file is not available in Spyder's "
-                        "editor and could not be opened."
-                    ),
-                }
-
-            return {
-                "editor": editor,
-                "filename": normalized_filename,
-                "error": "",
-            }
-
-        editor = editor_plugin.get_current_editor()
-        current_filename = ""
-        with_filename = editor_plugin.get_current_filename()
-        if with_filename:
-            current_filename = str(with_filename)
-        elif editor is not None:
-            current_filename = str(getattr(editor, "filename", "") or "")
-        return {
-            "editor": editor,
-            "filename": current_filename or "Untitled",
-            "error": (
-                ""
-                if editor is not None
-                else "No active Spyder editor is available."
-            ),
-        }
 
     @staticmethod
     def _read_editor_text(editor):
