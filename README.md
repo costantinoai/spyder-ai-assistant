@@ -56,6 +56,12 @@ The chat sees your current file, cursor, selection and open tabs. Code blocks in
 
 Press **Ctrl+K** in the editor (or right-click, **AI: Edit with Prompt...**) and type what you want changed: it applies to the selection, else the function around the cursor, else the line. The answer opens in the same review as **Apply...**, and the chat stays as it was. Esc closes the box or cancels a running request.
 
+Type **@** in the chat box to mention a project file (open files are listed first); its text goes to the model with your message, and the message says what was attached. **Ctrl+Shift+M** in the editor mentions the selected lines, as `@file.py:12-30`.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/mention-list.png" width="420" alt="The chat box with an @ mention being typed and the list of project files above it">
+</p>
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/costantinoai/spyder-ai-assistant/main/docs/screenshots/inline-prompt.png" width="560" alt="The inline prompt box open in the editor under load_config, with an instruction typed">
 </p>
