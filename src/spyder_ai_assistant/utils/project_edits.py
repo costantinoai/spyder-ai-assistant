@@ -16,6 +16,7 @@ import os
 
 from spyder_ai_assistant.utils.project_files import resolve_project_path
 from spyder_ai_assistant.utils.project_tools import MAX_FILE_BYTES
+from spyder_ai_assistant.utils.tool_protocol import TOOL_PROJECT_PROPOSE_EDIT
 
 # How much of a file is read to decide whether it is text.
 _BINARY_SNIFF_BYTES = 4096
@@ -163,3 +164,28 @@ def build_edit_observation(relative, accepted, total, is_new_file):
         f"The user reviewed the proposed edit to {relative} and {amount}. "
         "The file is changed in the editor and not saved yet."
     )
+
+
+def build_edit_result(proposal, root, accepted, total):
+    """The tool result for a proposal the person has answered.
+
+    Successful as a tool call whether the edit was applied or rejected: the
+    model asked, the person decided, and ``outcome`` says what they decided
+    in the words of ``build_edit_observation``. A refusal (bad proposal,
+    changed document) is an error envelope instead, built by the caller.
+    """
+    return {
+        "ok": True,
+        "tool": TOOL_PROJECT_PROPOSE_EDIT,
+        "source": "project",
+        "root": root,
+        "payload": {
+            "path": proposal["relative"],
+            "changes_applied": f"{accepted} of {total}",
+            "outcome": build_edit_observation(
+                proposal["relative"], accepted, total, proposal["is_new_file"]
+            ),
+        },
+        "query_note": "",
+        "error": "",
+    }
