@@ -184,6 +184,16 @@ class ChatWorker(QObject):
             if request_id:
                 self._cancelled_requests.add(request_id)
 
+    def cancel_request(self, request_id):
+        """Cancel one request by its id, leaving any other request running.
+
+        Unlike ``abort``, the general flag stays down: an inline prompt
+        cancelled while a chat answer streams must not stop the chat. The
+        request's results are dropped whether it is running or still queued.
+        """
+        with QMutexLocker(self._mutex):
+            self._cancelled_requests.add(request_id)
+
     def _ensure_registry(self):
         """Create the provider registry lazily on the worker thread."""
         if self._registry is None:
