@@ -50,6 +50,12 @@
   move between changes from anywhere in the dialog
 - if the document changed between the review and the confirmation, nothing
   is applied and the transcript says so
+- **Inline prompt** (issue #4). Ctrl+K in the editor, or **AI: Edit with
+  Prompt...** in its context menu, opens a box under the code: type what you
+  want changed to the selection, the function around the cursor, or the
+  line. The answer opens in the Apply review, and the chat is untouched. Esc
+  closes the box or cancels a running request without stopping a chat
+  answer. The key is a setting (Completions tab)
 - **The model proposes edits to your files** (issue #1). Asked for a change,
   the chat model can name a file, the exact text to replace and the new
   text; you review it change by change in the same dialog as `Apply...` and

@@ -82,20 +82,57 @@ def find_definition_span(document_text, code):
     for node in module.body:
         if not isinstance(node, wanted) or node.name != name:
             continue
-        first_line = min([node.lineno] + [d.lineno for d in node.decorator_list])
-        last_line = getattr(node, "end_lineno", node.lineno)
-        lines = (document_text or "").splitlines(keepends=True)
-        before = "".join(lines[: first_line - 1])
-        block = "".join(lines[first_line - 1:last_line]).rstrip("\r\n")
-        return {
-            "kind": kind,
-            "name": name,
-            "start_line": first_line,
-            "end_line": last_line,
-            "start": utf16_length(before),
-            "end": utf16_length(before) + utf16_length(block),
-        }
+        return definition_node_span(document_text, node)
     return None
+
+
+def definition_node_span(document_text, node):
+    """The span of one def/class node of ``document_text``'s AST.
+
+    Returns ``kind`` ("def" or "class"), ``name``, 1-based ``start_line`` and
+    ``end_line`` (decorators included), and Qt (UTF-16) ``start``/``end``
+    positions covering those whole lines without the final newline. One
+    place for this arithmetic: the apply dialog's "replace the definition of
+    the same name" and the inline prompt's "the function around the cursor"
+    both use it.
+    """
+    kind = "class" if isinstance(node, ast.ClassDef) else "def"
+    first_line = min([node.lineno] + [d.lineno for d in node.decorator_list])
+    last_line = getattr(node, "end_lineno", node.lineno)
+    lines = (document_text or "").splitlines(keepends=True)
+    before = "".join(lines[: first_line - 1])
+    block = "".join(lines[first_line - 1:last_line]).rstrip("\r\n")
+    return {
+        "kind": kind,
+        "name": node.name,
+        "start_line": first_line,
+        "end_line": last_line,
+        "start": utf16_length(before),
+        "end": utf16_length(before) + utf16_length(block),
+    }
+
+
+def enclosing_definition_span(document_text, line):
+    """The span of the innermost def/class around 1-based ``line``, or None.
+
+    A function inside a class wins over the class, so a cursor in a method
+    targets the method. Lines of a decorator count as part of what it
+    decorates. None when nothing encloses the line or the text does not
+    parse.
+    """
+    try:
+        module = ast.parse(document_text or "")
+    except SyntaxError:
+        return None
+    best = None
+    for node in ast.walk(module):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+        last = getattr(node, "end_lineno", node.lineno)
+        if first <= line <= last and (best is None or first >= best[0]):
+            best = (first, node)
+    return definition_node_span(document_text, best[1]) if best else None
 
 
 def build_code_apply_plan(

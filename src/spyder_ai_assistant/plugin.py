@@ -38,6 +38,7 @@ from spyder_ai_assistant.mcp import (
     launch_mcp_client_in_terminal,
 )
 from spyder_ai_assistant.utils.context import (
+    get_editor_context,
     get_toolbar_context,
     build_action_prompt,
 )
@@ -94,6 +95,7 @@ from spyder_ai_assistant.utils.assistant_settings import (
     AssistantSettings,
 )
 from spyder_ai_assistant.utils.code_apply import (
+    APPLY_MODE_REPLACE,
     apply_hunks_to_editor,
     apply_reviewed_change,
 )
@@ -104,6 +106,7 @@ from spyder_ai_assistant.widgets.chat_widget import ChatWidget
 from spyder_ai_assistant.widgets.config_page import AIChatConfigPage
 from spyder_ai_assistant.widgets.code_apply_dialog import CodeApplyDialog
 from spyder_ai_assistant.widgets.project_edit_dialog import ProjectEditDialog
+from spyder_ai_assistant.widgets.inline_prompt_controller import InlinePromptController
 from spyder_ai_assistant.widgets.ghost_text import GhostTextManager
 
 logger = logging.getLogger(__name__)
@@ -279,6 +282,17 @@ class AIChatPlugin(SpyderDockablePlugin):
 
         # Connect code-apply preview signals from chat code blocks
         widget.sig_apply_code.connect(self._preview_apply_code_into_editor)
+        # The inline prompt in the editor (issue #4): its requests go through
+        # this pane's worker as detached requests, never as chat turns.
+        self._inline_prompt = InlinePromptController(
+            pane=widget,
+            review=self._review_inline_answer,
+            pause_ghost=self._pause_ghost_for_inline_prompt,
+            resume_ghost=self._resume_ghost_for_inline_prompt,
+            editor_context=self._inline_prompt_editor_context,
+            tokens_provider=lambda: getattr(widget, "_ui_tokens", None),
+            parent=widget,
+        )
 
         # Shared cached context service — single access point for
         # editor/project context used by both chat and MCP.
@@ -1296,6 +1310,7 @@ class AIChatPlugin(SpyderDockablePlugin):
         self._context_service.invalidate_open_files()
         self._install_ghost_manager(codeeditor)
         self._install_context_menu_actions(codeeditor)
+        self._install_inline_prompt_shortcut(codeeditor)
 
     def _on_codeeditor_deleted(self, codeeditor):
         """Drop the AI wiring for an editor Spyder is closing.
@@ -1309,6 +1324,9 @@ class AIChatPlugin(SpyderDockablePlugin):
         Args:
             codeeditor: The CodeEditor widget being closed.
         """
+        # An inline prompt open on it goes first: its box is a child of the
+        # editor, and an answer arriving later must not reach a deleted box.
+        self._inline_prompt.close(codeeditor)
         token = self._ghost_token(codeeditor)
         manager = self._ghost_managers.pop(token, None) if token else None
         if manager is not None:
@@ -1502,6 +1520,20 @@ class AIChatPlugin(SpyderDockablePlugin):
                 menu=context_menu,
                 section=CodeEditorContextMenuSections.InspectSection,
             )
+
+        # The inline prompt acts on the editor the menu was opened from,
+        # which is the current one in either menu layout.
+        inline_action = action_owner.create_action(
+            f"ai_chat_inline_prompt_{id(context_menu)}",
+            text="AI: Edit with Prompt...",
+            register_action=False,
+            triggered=lambda: self._open_inline_prompt(),
+        )
+        action_owner.add_item_to_menu(
+            inline_action,
+            menu=context_menu,
+            section=CodeEditorContextMenuSections.InspectSection,
+        )
 
         context_menu._ai_chat_actions_installed = True
         codeeditor._ai_chat_actions_installed = True
@@ -1809,39 +1841,122 @@ class AIChatPlugin(SpyderDockablePlugin):
             logger.warning("Cannot preview chat code apply: No active editor")
             return
 
+        # The dialog reads the opening mode from the selection and the
+        # document itself.
         cursor = editor.textCursor()
-        widget = self.get_widget()
-        dialog = CodeApplyDialog(
-            filename=editor_plugin.get_current_filename() or "Untitled",
-            document_text=editor.toPlainText(),
-            code=code,
+        self._review_code_for_editor(
+            editor,
+            code,
             cursor_position=cursor.position(),
             selection_start=cursor.selectionStart(),
             selection_end=cursor.selectionEnd(),
-            # The dialog reads the opening mode from the selection and the
-            # document itself. The review is opened from here rather than from the pane, so
-            # the tokens come from the widget instead of being rebuilt.
+        )
+
+    def _review_code_for_editor(self, editor, code, *, cursor_position,
+                                selection_start, selection_end, default_mode=None):
+        """Show the apply review for ``code`` in ``editor``; apply what is accepted.
+
+        The one review path for code from the chat's Apply... and from the
+        inline prompt: nothing reaches the editor before the person confirms,
+        and accepted hunks are one undo step.
+        """
+        editor_plugin = self.get_plugin(Plugins.Editor)
+        filename = (
+            (editor_plugin.get_current_filename() if editor_plugin else "")
+            or getattr(editor, "filename", "")
+            or "Untitled"
+        )
+        widget = self.get_widget()
+        dialog = CodeApplyDialog(
+            filename=filename,
+            document_text=editor.toPlainText(),
+            code=code,
+            cursor_position=cursor_position,
+            selection_start=selection_start,
+            selection_end=selection_end,
+            default_mode=default_mode,
+            # The review is opened from here rather than from the pane, so the
+            # tokens come from the widget instead of being rebuilt.
             tokens=getattr(widget, "_ui_tokens", None),
             parent=widget,
         )
         logger.info(
-            "Opened chat code apply preview for %s (selection=%s, cursor=%d)",
-            editor_plugin.get_current_filename() or "Untitled",
-            cursor.hasSelection(),
-            cursor.position(),
+            "Opened code apply review for %s (selection=%s, cursor=%d)",
+            filename,
+            selection_end > selection_start,
+            cursor_position,
         )
         if dialog.exec_() != dialog.Accepted:
-            logger.info("Cancelled chat code apply preview")
+            logger.info("Cancelled code apply review")
             return
 
         plan = dialog.selected_plan()
         hunks = dialog.hunks()
         accepted = dialog.accepted_hunk_indexes()
         logger.info(
-            "Accepted chat code apply preview in %s mode (%d of %d changes)",
+            "Accepted code apply review in %s mode (%d of %d changes)",
             plan["effective_mode"], len(accepted), len(hunks),
         )
         self._apply_code_into_editor(editor, code, plan, hunks, accepted)
+
+    # --- Inline prompt ---
+
+    def _open_inline_prompt(self, codeeditor=None):
+        """Open the inline prompt on ``codeeditor``, else on the current editor."""
+        editor = codeeditor
+        if editor is None:
+            editor_plugin = self.get_plugin(Plugins.Editor)
+            editor = editor_plugin.get_current_editor() if editor_plugin else None
+        if editor is None:
+            logger.warning("Cannot open the inline prompt: no active editor")
+            return
+        self._inline_prompt.open(editor)
+
+    def _install_inline_prompt_shortcut(self, codeeditor):
+        """Bind the inline prompt's key on one editor.
+
+        Like the completion shortcuts: bound when the editor is created, so
+        a changed key applies to editors opened after a restart (the
+        settings dialog says so). The attribute keeps the wrapper alive.
+        """
+        from qtpy.QtWidgets import QShortcut
+        from qtpy.QtGui import QKeySequence
+
+        key_combo = self.get_conf(
+            "inline_prompt_shortcut",
+            default=ASSISTANT_CONF_DEFAULTS["inline_prompt_shortcut"],
+        )
+        shortcut = QShortcut(QKeySequence(key_combo), codeeditor)
+        shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(partial(self._open_inline_prompt, codeeditor))
+        codeeditor._ai_chat_inline_prompt_shortcut = shortcut
+
+    def _pause_ghost_for_inline_prompt(self, editor):
+        """Clear and pause ghost text while the inline prompt is open."""
+        manager = self._ghost_manager_for(editor)
+        if manager is not None:
+            manager.pause_suggestions("inline_prompt")
+
+    def _resume_ghost_for_inline_prompt(self, editor):
+        """Let ghost text come back once the inline prompt has closed."""
+        manager = self._ghost_manager_for(editor)
+        if manager is not None:
+            manager.resume_suggestions("inline prompt closed")
+
+    def _inline_prompt_editor_context(self, editor):
+        """File name, language and text of the editor the prompt is open on."""
+        return get_editor_context(editor, self.get_plugin(Plugins.Editor))
+
+    def _review_inline_answer(self, editor, code, target):
+        """Show the inline prompt's answer as a replacement of its target."""
+        self._review_code_for_editor(
+            editor,
+            code,
+            cursor_position=target["start"],
+            selection_start=target["start"],
+            selection_end=target["end"],
+            default_mode=APPLY_MODE_REPLACE,
+        )
 
     def _apply_code_into_editor(self, editor, code, plan, hunks=(), accepted=()):
         """Apply what the review accepted into the current editor.

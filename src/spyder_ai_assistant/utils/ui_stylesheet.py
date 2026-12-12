@@ -18,7 +18,7 @@ the editor, the consoles, or dialogs we did not intend to touch.
 
 from __future__ import annotations
 
-from spyder_ai_assistant.utils.ui_tokens import UiTokens, tint
+from spyder_ai_assistant.utils.ui_tokens import UiTokens, notice_accent, tint
 
 
 def _states(tokens: UiTokens):
@@ -464,6 +464,61 @@ SlashPopup::item {{
 SlashPopup::item:selected {{
     background: {tokens.accent_soft};
     color: {tokens.text};
+}}
+"""
+
+
+def inline_prompt_qss(tokens: UiTokens):
+    """The inline prompt floating in the editor, under the cursor line.
+
+    It sits over code, not over the pane, so it gets the control surface and
+    a hairline like the "/" popup, and the composer's focus ring on its
+    input. The interface font is set on the children: they would otherwise
+    take the editor's monospace font from their parent. An error tints the
+    status line with the error accent.
+    """
+    surface = tokens.control
+    error = notice_accent(tokens, "error")
+    return f"""
+InlinePromptOverlay {{
+    background: {surface.mid};
+    border: 1px solid {surface.border};
+    border-radius: {tokens.radius_small}px;
+}}
+InlinePromptOverlay QLineEdit, InlinePromptOverlay QLabel, InlinePromptOverlay QPushButton {{
+    font-family: "{tokens.ui_font}";
+    font-size: {tokens.chrome_font_size}px;
+}}
+InlinePromptOverlay QPushButton {{
+    background: {surface.gradient()};
+    border: 1px solid {surface.border};
+    border-radius: {tokens.radius_small - 4}px;
+    padding: 4px 12px;
+    color: {tokens.text};
+}}
+InlinePromptOverlay QPushButton:hover {{
+    border: 1px solid {tokens.accent_line};
+}}
+InlinePromptOverlay QLineEdit {{
+    background: {surface.gradient()};
+    border: 1px solid {surface.border};
+    border-radius: {tokens.radius_small - 4}px;
+    padding: 4px 8px;
+    color: {tokens.text};
+    selection-background-color: {tokens.accent_soft};
+}}
+InlinePromptOverlay QLineEdit:focus {{
+    border: 1px solid {tokens.accent_line};
+}}
+InlinePromptOverlay QLineEdit[readOnly="true"] {{
+    color: {tokens.dim};
+}}
+InlinePromptOverlay QLabel {{
+    color: {tokens.dim};
+    background: transparent;
+}}
+InlinePromptOverlay[state="error"] QLabel {{
+    color: {error};
 }}
 """
 

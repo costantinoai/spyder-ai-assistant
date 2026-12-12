@@ -77,13 +77,16 @@ Controls inference parameters. The chat rows are on the **Chat** tab
 
 ### Completions: shortcuts
 
-Keyboard shortcuts for completion interactions, on the **Completions** tab.
+Keyboard shortcuts for completion interactions and the inline prompt, on the
+**Completions** tab. `Ctrl+K` was chosen because Spyder already binds `Ctrl+I`
+(the key VS Code uses) to "inspect current object".
 
 | Setting | Config Key | Default |
 |---------|-----------|---------|
 | Trigger completion | `completion_shortcut` | `Ctrl+Shift+Space` |
 | Accept next word | `completion_accept_word_shortcut` | `Alt+Right` |
 | Accept next line | `completion_accept_line_shortcut` | `Alt+Shift+Right` |
+| Inline prompt | `inline_prompt_shortcut` | `Ctrl+K` |
 
 Shortcut changes take effect after restarting Spyder.
 

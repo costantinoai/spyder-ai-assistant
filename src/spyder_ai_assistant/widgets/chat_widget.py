@@ -167,6 +167,11 @@ class ChatWidget(PluginMainWidget):
     # Bubbles up from ChatDisplay so the plugin can open the apply preview.
     sig_apply_code = Signal(str)
 
+    # The answer or the error of a detached request (one that is not a chat
+    # turn, such as the inline prompt in the editor): request id, then text.
+    sig_detached_response = Signal(str, str)
+    sig_detached_error = Signal(str, str)
+
     # Enable the built-in loading spinner in the corner toolbar
     ENABLE_SPINNER = True
 
@@ -182,6 +187,9 @@ class ChatWidget(PluginMainWidget):
         )
         self._current_model = ""
         self._worker_request_id = None
+        # Requests sent for someone else through this pane's worker; their
+        # results are handed on by id and never reach the transcript.
+        self._detached_request_ids = set()
 
         # Callable that returns editor context dict (set by plugin).
         # When set, _send_message() enriches the system prompt with
@@ -857,16 +865,62 @@ class ChatWidget(PluginMainWidget):
         self._worker.abort(self._worker_request_id or "")
         self._worker_request_id = None
 
+    def send_detached_request(self, messages):
+        """Send messages that are not a chat turn; return the request id.
+
+        Uses the active tab's model and generation options, through the same
+        worker as the chat, so a request started while a chat answer streams
+        waits behind it. The answer comes back on ``sig_detached_response``
+        (or ``sig_detached_error``) with this id; the transcript, the session
+        and the generating state are untouched. Raises ``RuntimeError`` when
+        no chat model is selected.
+        """
+        if not self._current_model:
+            raise RuntimeError(
+                "No chat model selected. Choose one in the chat pane first."
+            )
+        request_id = uuid4().hex
+        options = self._chat_options(self._active_session)
+        options["_spyder_request_id"] = request_id
+        self._detached_request_ids.add(request_id)
+        logger.info(
+            "Dispatching detached request %s via %s/%s",
+            request_id,
+            self._current_provider or "<provider>",
+            self._current_model,
+        )
+        self.sig_send_chat.emit(
+            self._current_provider, self._current_model, list(messages), options
+        )
+        return request_id
+
+    def current_model_label(self):
+        """The chat model a detached request would use, for status lines."""
+        return self._current_model
+
+    def cancel_detached_request(self, request_id):
+        """Cancel one detached request; a chat answer streaming meanwhile goes on."""
+        self._detached_request_ids.discard(request_id)
+        self._worker.cancel_request(request_id)
+
     def _on_request_chunk(self, request_id, text):
         if request_id == self._worker_request_id:
             self._on_chunk(text)
 
     def _on_request_response(self, request_id, text, metrics):
+        if request_id in self._detached_request_ids:
+            self._detached_request_ids.discard(request_id)
+            self.sig_detached_response.emit(request_id, text)
+            return
         if request_id == self._worker_request_id:
             self._worker_request_id = None
             self._on_response(text, metrics)
 
     def _on_request_error(self, request_id, message):
+        if request_id in self._detached_request_ids:
+            self._detached_request_ids.discard(request_id)
+            self.sig_detached_error.emit(request_id, message)
+            return
         if request_id == self._worker_request_id:
             self._worker_request_id = None
             self._on_error(message)

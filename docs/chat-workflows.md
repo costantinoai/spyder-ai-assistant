@@ -275,6 +275,26 @@ the current text.
 
 This is intentionally safer than mutating the editor immediately from the chat transcript.
 
+## Inline prompt
+
+`Ctrl+K` in the editor (setting `inline_prompt_shortcut`), or **AI: Edit with
+Prompt...** in the editor's context menu, opens a one-line box under the code
+it applies to:
+
+- the selection; else the innermost function or class around the cursor
+  (decorators included); else the cursor's line
+- the box says which; ghost text is paused while it is open
+
+Enter sends the instruction, the target and the file (within the chat's file
+limit) to the active tab's chat model as a detached request: it is not a chat
+turn, so the transcript and the session are untouched; started while a chat
+answer streams, it waits behind it. The answer must be one code block; it then
+opens in the `Apply...` review on the target in "Replace selection" mode, with
+the same hunks, keys and one-undo-step apply. An answer without exactly one
+code block, a failed request, or code that changed while waiting is said in
+the box, with the instruction kept. Esc cancels a running request (only that
+one; a chat answer streaming meanwhile goes on) or closes the box.
+
 ## Proposed file edits
 
 When asked for a change, the chat model can propose an edit to a project file
