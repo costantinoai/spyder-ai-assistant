@@ -45,9 +45,10 @@ DEFAULT_COMPLETION_SHORTCUT = "Ctrl+Shift+Space"
 # issue reporter's key (tasks/21/evidence/shortcut_check.txt).
 DEFAULT_INLINE_PROMPT_SHORTCUT = "Ctrl+K"
 # Sends the editor selection to the chat as an @ mention (issue #4). Ctrl+L,
-# the reporter's key, is Spyder's "go to line"; Ctrl+Shift+L is free
-# (tasks/22/evidence/shortcut_check.txt).
-DEFAULT_SEND_SELECTION_SHORTCUT = "Ctrl+Shift+L"
+# the reporter's key, is Spyder's "go to line" and Ctrl+Shift+L its "switch
+# to history log"; Ctrl+Alt+L locks the screen on KDE. Ctrl+Shift+M ("mention")
+# is free in Spyder 6.1 and on GNOME and KDE by default.
+DEFAULT_SEND_SELECTION_SHORTCUT = "Ctrl+Shift+M"
 DEFAULT_COMPLETION_ACCEPT_WORD_SHORTCUT = "Alt+Right"
 DEFAULT_COMPLETION_ACCEPT_LINE_SHORTCUT = "Alt+Shift+Right"
 
