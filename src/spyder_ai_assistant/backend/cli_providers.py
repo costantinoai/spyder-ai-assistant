@@ -279,6 +279,14 @@ class CodexChatProvider(CliChatProvider):
         )
         args = [
             self._bwrap,
+            # Its own namespaces for everything but the network (Codex needs
+            # its API): with the host's PIDs, /proc would list the person's
+            # processes and /proc/<pid>/root reach their files (security
+            # review of fa5e8ff). A new session also stops it typing into
+            # the terminal Spyder was started from.
+            "--unshare-all",
+            "--share-net",
+            "--new-session",
             "--die-with-parent",
             "--ro-bind",
             "/usr",
