@@ -165,6 +165,18 @@ access moved to **Advanced**.
 
 Behavior changes apply immediately to all open editors.
 
+### Advanced: project access
+
+- `project_tools_enabled` (default on): the model may list, read and search
+  files under the project and read `git status`, diffs and the log, on
+  request. Reading only, inside the project.
+- `project_edits_enabled` (default on): the model may propose edits to
+  project files (`project.propose_edit`); every edit is reviewed hunk by hunk
+  and lands in the editor unsaved (see `chat-workflows.md`, "Proposed file
+  edits"). It needs `project_tools_enabled`: the box is greyed while project
+  access is off, and with either off the model is not told the tool exists
+  and a request for it is refused.
+
 ### Chat: prompts
 
 Customizable prompt templates for chat and editor actions, on the **Chat** tab.

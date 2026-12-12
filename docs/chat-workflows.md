@@ -167,7 +167,8 @@ The persisted payload keeps:
 - tab order
 - active tab index
 - tab titles
-- visible user/assistant message history
+- visible user/assistant message history, with the notices a reply carries
+  (proposed edits and their outcome, a turn stopped at the tool limit)
 - the selected prompt preset per tab
 - per-tab temperature and max-token overrides
 - a broader history archive for saved sessions in the current scope
@@ -273,6 +274,43 @@ applied and the transcript says so; use `Apply...` again to review against
 the current text.
 
 This is intentionally safer than mutating the editor immediately from the chat transcript.
+
+## Proposed file edits
+
+When asked for a change, the chat model can propose an edit to a project file
+with the `project.propose_edit` tool: a path, the exact text to replace and
+its replacement (an empty text to replace and a new path is a new file). The
+text must occur exactly once in the file; otherwise the model is told why and
+nothing is shown.
+
+The turn pauses and a review opens on the file, with the same hunk list and
+keys as `Apply...`:
+
+- the text the edit is made against is the editor buffer when the file is
+  open (unsaved work included), else the file on disk, which is then opened
+- accepted hunks go into the editor buffer as one undo step; the file is not
+  saved
+- a new file is written only when accepted, and never over a file that
+  appeared while the review was open
+- if the buffer changed while the review was open, nothing is applied
+- only one review is open at a time
+
+The model is told the outcome (applied, applied in part, rejected, or not
+applied and why) and the turn continues. Each proposal and its outcome is a
+notice in the transcript, saved with the reply and shown again when the
+session is restored; notices are never sent to the model.
+
+Scope: the open Spyder project, else the git repository that holds the
+current file (found by walking up to `.git`, not by asking git), else
+nothing. Folders the read tools skip (`.git`, environments, caches, editor
+settings) are refused, compared case-folded, and the path is checked again
+just before writing. The setting is **Assistant Settings > Advanced >
+Project access**; it needs project access to be on.
+
+Each proposal counts against the per-turn tool limit. A turn that keeps
+requesting tools past the limit ends with an error, and its exchange is
+closed with an empty assistant entry that carries the error, so the prompt
+does not dangle in the history and `Regenerate` still retries it.
 
 ## Exchange deletion
 
