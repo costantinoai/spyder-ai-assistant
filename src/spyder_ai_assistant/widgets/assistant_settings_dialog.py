@@ -322,11 +322,26 @@ class AssistantSettingsDialog(QDialog):
         provider_note = QLabel(
             "OpenAI-compatible endpoints are managed through Provider Profiles. "
             "Chat and completion model dropdowns are populated from the "
-            "recognized models returned by the local Ollama endpoint and "
-            "any enabled provider profiles."
+            "recognized models returned by the local Ollama endpoint, any "
+            "enabled provider profiles and the local servers found below."
         )
         provider_note.setWordWrap(True)
         provider_layout.addWidget(provider_note)
+        self.discover_local_checkbox = QCheckBox(
+            "Find model servers running on this computer", provider_group
+        )
+        self.discover_local_checkbox.setToolTip(
+            "On Refresh Models, tries the usual local ports of llama.cpp (8080), "
+            "LM Studio (1234), vLLM (8000), Jan (1337) and text-generation "
+            "front ends (5000, 5001), and lists every server that answers."
+        )
+        provider_layout.addWidget(self.discover_local_checkbox)
+        self.discovery_urls_edit = QPlainTextEdit(provider_group)
+        self.discovery_urls_edit.setPlaceholderText(
+            "More server URLs to try, one per line, e.g. http://127.0.0.1:9000"
+        )
+        self.discovery_urls_edit.setMaximumHeight(60)
+        provider_layout.addWidget(self.discovery_urls_edit)
         provider_button_row = QHBoxLayout()
         self.refresh_models_btn = QPushButton("Refresh Models", provider_group)
         self.refresh_models_btn.clicked.connect(self.refresh_models_requested.emit)
@@ -1087,6 +1102,8 @@ class AssistantSettingsDialog(QDialog):
         self.project_edits_checkbox.setEnabled(settings["project_tools_enabled"])
         self.skills_enabled_checkbox.setChecked(settings["skills_enabled"])
         self.skill_extra_dirs_edit.setPlainText(settings["skill_extra_dirs"])
+        self.discover_local_checkbox.setChecked(settings["discover_local_servers"])
+        self.discovery_urls_edit.setPlainText(settings["discovery_extra_urls"])
         self.skill_max_body_spin.setValue(settings["skill_max_body_chars"])
         self.skill_scripts_checkbox.setChecked(settings["skill_scripts_enabled"])
         self._refresh_skill_options_enabled()
@@ -1260,6 +1277,8 @@ class AssistantSettingsDialog(QDialog):
             "project_edits_enabled": bool(self.project_edits_checkbox.isChecked()),
             "skills_enabled": bool(self.skills_enabled_checkbox.isChecked()),
             "skill_extra_dirs": self.skill_extra_dirs_edit.toPlainText(),
+            "discover_local_servers": bool(self.discover_local_checkbox.isChecked()),
+            "discovery_extra_urls": self.discovery_urls_edit.toPlainText(),
             "skill_max_body_chars": int(self.skill_max_body_spin.value()),
             "skill_scripts_enabled": bool(self.skill_scripts_checkbox.isChecked()),
             "completion_temperature": float(self.completion_temperature_spin.value()),
