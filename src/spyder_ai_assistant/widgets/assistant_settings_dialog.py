@@ -392,9 +392,16 @@ class AssistantSettingsDialog(QDialog):
         self.completion_shortcut_edit = QLineEdit(shortcuts_group)
         self.accept_word_shortcut_edit = QLineEdit(shortcuts_group)
         self.accept_line_shortcut_edit = QLineEdit(shortcuts_group)
+        self.inline_prompt_shortcut_edit = QLineEdit(shortcuts_group)
+        self.inline_prompt_shortcut_edit.setToolTip(
+            "Opens a box in the editor: describe a change to the selection, or "
+            "to the function or line at the cursor, and review it before it "
+            "is applied."
+        )
         shortcuts_form.addRow("Trigger completion", self.completion_shortcut_edit)
         shortcuts_form.addRow("Accept next word", self.accept_word_shortcut_edit)
         shortcuts_form.addRow("Accept next line", self.accept_line_shortcut_edit)
+        shortcuts_form.addRow("Inline prompt", self.inline_prompt_shortcut_edit)
         # The note sits inside the group so it stays attached to the three
         # shortcut rows it qualifies, wherever the group is composed.
         shortcuts_note = QLabel(
@@ -1081,6 +1088,7 @@ class AssistantSettingsDialog(QDialog):
         self.completion_max_tokens_spin.setValue(settings["completion_max_tokens"])
         self.debounce_spin.setValue(settings["debounce_ms"])
         self.completion_shortcut_edit.setText(settings["completion_shortcut"])
+        self.inline_prompt_shortcut_edit.setText(settings["inline_prompt_shortcut"])
         self.accept_word_shortcut_edit.setText(
             settings["completion_accept_word_shortcut"]
         )
@@ -1251,6 +1259,7 @@ class AssistantSettingsDialog(QDialog):
             "completion_max_tokens": int(self.completion_max_tokens_spin.value()),
             "debounce_ms": int(self.debounce_spin.value()),
             "completion_shortcut": self.completion_shortcut_edit.text().strip(),
+            "inline_prompt_shortcut": self.inline_prompt_shortcut_edit.text().strip(),
             "completion_accept_word_shortcut": self.accept_word_shortcut_edit.text().strip(),
             "completion_accept_line_shortcut": self.accept_line_shortcut_edit.text().strip(),
             "chat_system_prompt": self.system_prompt_edit.toPlainText(),

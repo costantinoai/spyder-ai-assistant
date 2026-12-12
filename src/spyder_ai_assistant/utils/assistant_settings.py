@@ -40,6 +40,10 @@ DEFAULT_COMPLETION_MAX_TOKENS = 256
 DEFAULT_COMPLETIONS_ENABLED = True
 DEFAULT_DEBOUNCE_MS = 300
 DEFAULT_COMPLETION_SHORTCUT = "Ctrl+Shift+Space"
+# The inline prompt in the editor (issue #4). Ctrl+I, the VS Code key, is
+# Spyder's "inspect current object"; Ctrl+K is free in Spyder 6.1 and is the
+# issue reporter's key (tasks/21/evidence/shortcut_check.txt).
+DEFAULT_INLINE_PROMPT_SHORTCUT = "Ctrl+K"
 DEFAULT_COMPLETION_ACCEPT_WORD_SHORTCUT = "Alt+Right"
 DEFAULT_COMPLETION_ACCEPT_LINE_SHORTCUT = "Alt+Shift+Right"
 
@@ -159,6 +163,7 @@ ASSISTANT_CONF_DEFAULTS = {
     # not recognise into update_timing(), which expects milliseconds.
     "completion_manual_only": False,
     "completion_shortcut": DEFAULT_COMPLETION_SHORTCUT,
+    "inline_prompt_shortcut": DEFAULT_INLINE_PROMPT_SHORTCUT,
     "completion_accept_word_shortcut": DEFAULT_COMPLETION_ACCEPT_WORD_SHORTCUT,
     "completion_accept_line_shortcut": DEFAULT_COMPLETION_ACCEPT_LINE_SHORTCUT,
     "chat_system_prompt": DEFAULT_CHAT_SYSTEM_PROMPT,
@@ -381,6 +386,7 @@ class AssistantSettings:
     completions_enabled: bool = DEFAULT_COMPLETIONS_ENABLED
     completion_manual_only: bool = False
     completion_shortcut: str = DEFAULT_COMPLETION_SHORTCUT
+    inline_prompt_shortcut: str = DEFAULT_INLINE_PROMPT_SHORTCUT
     completion_accept_word_shortcut: str = DEFAULT_COMPLETION_ACCEPT_WORD_SHORTCUT
     completion_accept_line_shortcut: str = DEFAULT_COMPLETION_ACCEPT_LINE_SHORTCUT
     chat_system_prompt: str = DEFAULT_CHAT_SYSTEM_PROMPT
@@ -548,6 +554,11 @@ class AssistantSettings:
             completion_shortcut=_normalize_string(
                 values.get("completion_shortcut", DEFAULT_COMPLETION_SHORTCUT),
                 DEFAULT_COMPLETION_SHORTCUT,
+            ).strip(),
+            inline_prompt_shortcut=_normalize_string(
+                values.get("inline_prompt_shortcut", DEFAULT_INLINE_PROMPT_SHORTCUT),
+                DEFAULT_INLINE_PROMPT_SHORTCUT,
+                default_on_blank=True,
             ).strip(),
             completion_accept_word_shortcut=_normalize_string(
                 values.get(
