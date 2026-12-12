@@ -72,6 +72,7 @@ from spyder_ai_assistant.utils.spyder_plugins import (
 from spyder_ai_assistant.utils.project_edits import (
     ProjectEditError,
     build_edit_result,
+    locate_edit_target,
     resolve_project_edit,
 )
 from spyder_ai_assistant.utils.project_tools import (
@@ -587,7 +588,12 @@ class AIChatPlugin(SpyderDockablePlugin):
         outside the project) is answered at once with an error the model
         can act on, and nothing is opened.
         """
-        if not bool(self.get_conf("project_edits_enabled", True)):
+        # Edits are a step beyond reading: with project access switched off
+        # there is no access at all, whatever the edit setting says.
+        if not (
+            bool(self.get_conf("project_tools_enabled", True))
+            and bool(self.get_conf("project_edits_enabled", True))
+        ):
             on_result(
                 self._project_tools.error_result(
                     TOOL_PROJECT_PROPOSE_EDIT,
@@ -665,7 +671,7 @@ class AIChatPlugin(SpyderDockablePlugin):
             return
 
         try:
-            self._write_project_edit(proposal, hunks, accepted)
+            self._write_project_edit(proposal, root, hunks, accepted)
         except (ValueError, OSError) as error:
             logger.warning(
                 "Accepted edit to %s not applied: %s", proposal["relative"], error
@@ -695,14 +701,21 @@ class AIChatPlugin(SpyderDockablePlugin):
             proposal, tokens=getattr(widget, "_ui_tokens", None), parent=widget
         )
 
-    def _write_project_edit(self, proposal, hunks, accepted):
+    def _write_project_edit(self, proposal, root, hunks, accepted):
         """Apply the accepted part of a proposal. Raises if it cannot.
 
         Reached only from the accepted branch of ``_confirm_project_edit``.
-        An existing file is changed in its editor buffer, as one undo step,
-        and left unsaved. A new file is written to disk, then opened; it is
-        refused if a file of that name appeared while the review was open.
+        The path is checked again first: the review can stay open for a
+        long time, and a folder swapped for a link meanwhile must not lead
+        the write out of the project. An existing file is changed in its
+        editor buffer, as one undo step, and left unsaved. A new file is
+        written to disk, then opened; it is refused if a file of that name
+        appeared while the review was open.
         """
+        target = locate_edit_target(root, proposal["relative"])
+        if target["absolute"] != proposal["absolute"]:
+            raise ValueError("The path now leads somewhere else than it did.")
+
         editor_plugin = self.get_plugin(Plugins.Editor)
         if proposal["is_new_file"]:
             absolute = proposal["absolute"]

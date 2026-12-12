@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 
-from spyder_ai_assistant.utils.project_files import resolve_project_path
+from spyder_ai_assistant.utils.project_files import SKIP_DIRS, resolve_project_path
 from spyder_ai_assistant.utils.project_tools import MAX_FILE_BYTES
 from spyder_ai_assistant.utils.tool_protocol import TOOL_PROJECT_PROPOSE_EDIT
 
@@ -37,7 +37,12 @@ def locate_edit_target(root, relative_path, max_bytes=MAX_FILE_BYTES):
     the project root by the same check the read tools use (no ``..``, no
     absolute path elsewhere, no symlink leading out). An existing target
     must be a text file within the size limit; a target that does not exist
-    yet is a new file.
+    yet is a new file. Nothing inside version-control, environment, cache or
+    editor-settings folders (``SKIP_DIRS``) is a target.
+
+    Called again just before an accepted edit is written, so a path that
+    changed while the person was reviewing it is refused rather than
+    followed.
     """
     if not root:
         raise ProjectEditError(
@@ -56,6 +61,16 @@ def locate_edit_target(root, relative_path, max_bytes=MAX_FILE_BYTES):
     if os.path.isdir(absolute) or candidate.endswith(("/", os.sep)):
         raise ProjectEditError(f"{candidate!r} is a folder; name a file.")
     relative = os.path.relpath(absolute, os.path.realpath(root))
+    # Version control, environments, caches and editor settings are not the
+    # person's code: a file there can run on the next commit or import. The
+    # folders are the ones the read tools never list (SKIP_DIRS), checked on
+    # the resolved path so a link cannot hide them.
+    hidden = [part for part in relative.split(os.sep) if part in SKIP_DIRS]
+    if hidden:
+        raise ProjectEditError(
+            f"{relative} is inside {hidden[0]!r}, which edits may not touch. "
+            "Propose changes to the project's own files only."
+        )
     if not os.path.exists(absolute):
         return {"relative": relative, "absolute": absolute, "exists": False}
 

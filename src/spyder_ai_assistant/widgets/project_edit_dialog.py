@@ -10,6 +10,7 @@ plugin applies what was accepted to the editor buffer, as one undo step.
 
 from __future__ import annotations
 
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QDialogButtonBox, QFormLayout, QGroupBox, QLabel
 
 from spyder_ai_assistant.widgets.code_apply_dialog import HunkReviewDialog
@@ -56,11 +57,15 @@ class ProjectEditDialog(HunkReviewDialog):
         )
 
     def _build_target_section(self, layout):
-        """The file the edit is for, relative to the project root."""
+        """The file the edit is for: relative to the project, and in full."""
         group = QGroupBox("Target", self)
         form = QFormLayout(group)
         self.file_label = QLabel(self._proposal["relative"])
-        # The full path on hover, for a person with two files of one name.
-        self.file_label.setToolTip(self._proposal["absolute"])
         form.addRow("File", self.file_label)
+        # The full path in plain sight: where the project root is depends on
+        # what Spyder has open, and the person should see exactly which file
+        # on their disk they are approving a change to.
+        self.path_label = QLabel(self._proposal["absolute"])
+        self.path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        form.addRow("Location", self.path_label)
         layout.addWidget(group)
