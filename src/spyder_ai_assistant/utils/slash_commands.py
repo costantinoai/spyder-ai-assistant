@@ -29,6 +29,7 @@ from spyder_ai_assistant.utils.prompt_library import list_chat_prompt_presets
 logger = logging.getLogger(__name__)
 
 
+# The character that opens the popup and starts a command or skill name.
 SLASH_PREFIX = "/"
 
 # The two kinds of row the popup shows. Skills come first: they are what the
@@ -130,6 +131,7 @@ def list_builtin_commands():
 
 def find_builtin_command(name):
     """Return the command with this name, or None."""
+    # Names are matched without case and surrounding spaces.
     wanted = str(name or "").strip().lower()
     for command in _BUILTIN_COMMANDS:
         if command["name"] == wanted:
@@ -139,6 +141,7 @@ def find_builtin_command(name):
 
 def command_values(command):
     """Return a command's accepted argument values, resolving the callable."""
+    # "values" is either a fixed tuple or a callable that returns one.
     values = (command or {}).get("values") or ()
     return tuple(values() if callable(values) else values)
 
@@ -167,10 +170,13 @@ def resolve_slash_token(text, cursor_position=None):
         "arguments", or None.
     """
     raw = text or ""
+    # Only an input that starts with "/" (after leading spaces) has a token.
     stripped = raw.lstrip()
     if not stripped.startswith(SLASH_PREFIX):
         return None
 
+    # The token runs from the slash to the first whitespace; positions are
+    # counted in the raw text so they match the caret.
     offset = len(raw) - len(stripped)
     token = stripped.split(None, 1)[0]
     start = offset
@@ -181,6 +187,7 @@ def resolve_slash_token(text, cursor_position=None):
         # earlier line -- so the popup should not be open.
         return None
 
+    # The name is the token without its slash; the rest is argument text.
     name = token[len(SLASH_PREFIX):]
     remainder = stripped[len(token):].strip()
 
@@ -205,6 +212,7 @@ def build_slash_entries(skills=(), commands=None):
     """
     entries = []
 
+    # One row per enrolled skill.
     for record in skills or ():
         entries.append(
             {
@@ -218,6 +226,7 @@ def build_slash_entries(skills=(), commands=None):
             }
         )
 
+    # Then one row per built-in command (or the commands the caller passes).
     for command in list_builtin_commands() if commands is None else commands:
         entries.append(
             {
@@ -241,6 +250,7 @@ def filter_slash_entries(entries, filter_text):
     whose name starts with the text still sort first, so the obvious match
     stays at the top and Enter does the obvious thing.
     """
+    # An empty filter shows every row in its original order.
     needle = str(filter_text or "").strip().lower()
     if not needle:
         return list(entries or ())
@@ -253,11 +263,13 @@ def filter_slash_entries(entries, filter_text):
             # 0 for a prefix hit, 1 for a hit later in the name.
             rank = 0 if name.startswith(needle) else 1
         elif needle in description:
+            # A hit only in the description ranks below any name hit.
             rank = 2
         else:
             continue
         matches.append((rank, name, entry))
 
+    # Best rank first, then alphabetical within a rank.
     matches.sort(key=lambda item: (item[0], item[1]))
     return [entry for _, _, entry in matches]
 
@@ -277,6 +289,7 @@ def resolve_slash_input(text, skills=(), commands=None):
     so, rather than being sent to the model as a prompt that begins with a
     slash.
     """
+    # Text that does not start with "/" is an ordinary message.
     token = resolve_slash_token(text)
     if token is None:
         return {"kind": RESOLUTION_NONE}
@@ -289,6 +302,7 @@ def resolve_slash_input(text, skills=(), commands=None):
         # user can still send a message that is literally a slash.
         return {"kind": RESOLUTION_NONE}
 
+    # Skills are checked before commands, so a skill of the same name wins.
     from spyder_ai_assistant.utils.skill_library import find_skill
 
     record = find_skill(skills, name)
@@ -300,6 +314,8 @@ def resolve_slash_input(text, skills=(), commands=None):
             "name": name,
         }
 
+    # A built-in command: when its argument is a closed set, refuse values
+    # outside it with a message for the user.
     command = find_builtin_command(name)
     if command is not None:
         accepted = command_values(command)
@@ -314,6 +330,8 @@ def resolve_slash_input(text, skills=(), commands=None):
                     f"Try one of: {', '.join(accepted)}."
                 ),
             }
+        # Closed-set arguments are lower-cased to match the accepted values;
+        # free arguments are passed on as typed.
         return {
             "kind": RESOLUTION_COMMAND,
             "command": command,
@@ -321,6 +339,7 @@ def resolve_slash_input(text, skills=(), commands=None):
             "name": name,
         }
 
+    # Neither a skill nor a command: tell the user instead of sending it.
     logger.info("Unknown slash name '%s' submitted", name)
     return {
         "kind": RESOLUTION_UNKNOWN,
@@ -336,6 +355,7 @@ def resolve_slash_input(text, skills=(), commands=None):
 
 # Below this the popup is not worth showing above the input; it flips instead.
 MIN_POPUP_HEIGHT = 72
+# The popup is never narrower than this, so names and descriptions fit.
 MIN_POPUP_WIDTH = 240
 
 
@@ -357,6 +377,7 @@ def compute_popup_rect(anchor, content, bounds, min_height=MIN_POPUP_HEIGHT):
     Returns:
         (x, y, width, height), all ints.
     """
+    # Unpack every rectangle as integers, since Qt geometry takes ints.
     anchor_x, anchor_y, anchor_w, _anchor_h = (int(value) for value in anchor)
     content_w, content_h = (int(value) for value in content)
     bounds_x, bounds_y, bounds_w, bounds_h = (int(value) for value in bounds)
@@ -366,12 +387,15 @@ def compute_popup_rect(anchor, content, bounds, min_height=MIN_POPUP_HEIGHT):
     width = max(content_w, anchor_w, MIN_POPUP_WIDTH)
     width = min(width, bounds_w)
 
+    # Room left above and below the input inside the bounds.
     space_above = anchor_y - bounds_y
     space_below = (bounds_y + bounds_h) - (anchor_y + _anchor_h)
 
+    # Enough room above: open above, as tall as the content allows.
     if space_above >= min(content_h, min_height):
         height = min(content_h, space_above)
         top = anchor_y - height
+    # More room below: flip below the input.
     elif space_below > space_above:
         height = min(content_h, max(space_below, 0))
         top = anchor_y + _anchor_h

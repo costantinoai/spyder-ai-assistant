@@ -48,9 +48,11 @@ def resolve_inline_target(document_text, selection_start, selection_end, cursor_
     name or "".
     """
     document_text = document_text or ""
+    # A non-empty selection always wins.
     if selection_end > selection_start:
         return _target("selection", "", document_text, selection_start, selection_end)
 
+    # Otherwise the innermost function or class that holds the cursor.
     span = enclosing_definition_span(document_text, cursor_line)
     if span is not None:
         return _target(
@@ -59,6 +61,8 @@ def resolve_inline_target(document_text, selection_start, selection_end, cursor_
 
     # The cursor's whole line, without its line ending.
     lines = document_text.splitlines(keepends=True)
+    # Clamp the 1-based line to the document, then measure its start in Qt
+    # (UTF-16) units from the text before it.
     index = min(max(cursor_line - 1, 0), max(len(lines) - 1, 0))
     before = "".join(lines[:index])
     line = lines[index].rstrip("\r\n") if lines else ""
@@ -67,7 +71,26 @@ def resolve_inline_target(document_text, selection_start, selection_end, cursor_
 
 
 def _target(kind, name, document_text, start, end):
-    """One target dict, its text cut from the document by Qt positions."""
+    """One target dict, its text cut from the document by Qt positions.
+
+    Parameters
+    ----------
+    kind : str
+        "selection", "def", "class" or "line".
+    name : str
+        The definition's name, or "".
+    document_text : str
+        The whole editor text.
+    start, end : int
+        Qt (UTF-16) positions of the target in the document.
+
+    Returns
+    -------
+    dict
+        ``{"kind", "name", "start", "end", "text"}``.
+    """
+    # Convert Qt positions to Python string indices before slicing, since
+    # characters outside the basic plane count twice in UTF-16.
     text = document_text[
         python_index(document_text, start) : python_index(document_text, end)
     ]
@@ -82,12 +105,17 @@ def build_inline_messages(instruction, target, editor_context):
     for context, within the chat's own file limit; the target is given apart
     so the model knows exactly what to rewrite.
     """
+    # File name and fence language, with neutral fallbacks for unsaved files.
     basename = editor_context.get("basename") or "the current file"
     language = editor_context.get("language") or ""
+    # How the target is named in the task: a selection or line, or the
+    # definition by kind and name.
     what = {
         "selection": "the selected code",
         "line": "the current line",
     }.get(target["kind"], f"the {target['kind']} `{target['name']}`")
+    # The task: instruction, then the target, then the whole file (cut to
+    # the chat's file limit) marked as context only.
     user = (
         f"Instruction: {instruction.strip()}\n\n"
         f"Target ({what} in {basename}):\n"
@@ -108,16 +136,20 @@ def extract_replacement_code(reply):
     is ignored. Anything else raises ``InlineReplyError`` with what came
     back, so the overlay can say why nothing was applied.
     """
+    # Drop any reasoning section and look only at the answer's code blocks.
     _thinking, answer, _closed = split_thinking(reply or "")
     blocks = _FENCE_RE.findall(answer)
+    # No block: the model refused or explained; show the start of its words.
     if not blocks:
         raise InlineReplyError(
             "The model answered without code: " + (answer.strip()[:200] or "(nothing)")
         )
+    # Several blocks: it is unclear which one replaces the target.
     if len(blocks) > 1:
         raise InlineReplyError(
             f"The model answered with {len(blocks)} code blocks; one replacement was expected."
         )
+    # One block: strip trailing newlines and reject a block with no code.
     code = blocks[0].rstrip("\n")
     if not code.strip():
         raise InlineReplyError("The model answered with an empty code block.")

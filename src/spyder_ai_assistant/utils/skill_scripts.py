@@ -41,6 +41,7 @@ from spyder_ai_assistant.utils.skill_library import IGNORED_ENTRY_NAMES
 logger = logging.getLogger(__name__)
 
 
+# Name and format version of the global approvals file.
 SKILL_SCRIPT_TRUST_FILENAME = "spyder-ai-assistant-skill-scripts.json"
 SKILL_SCRIPT_TRUST_VERSION = 1
 
@@ -73,7 +74,13 @@ def default_trust_path():
 
     Global, never per project: a repository must not be able to ship
     pre-approvals for its own scripts.
+
+    Returns
+    -------
+    str
+        The file's path in Spyder's configuration folder.
     """
+    # Spyder's own config folder; without Spyder, its usual location.
     try:
         from spyder.config.base import get_conf_path
 
@@ -94,7 +101,19 @@ def load_trust_state(path=None):
 
     A corrupt file is treated as empty, loudly in the log: the consequence is
     being asked again, which is the safe direction to fail in.
+
+    Parameters
+    ----------
+    path : str or None
+        The approvals file; None means the global default.
+
+    Returns
+    -------
+    dict
+        The normalized approvals state.
     """
+    # A missing file is normal (nothing approved yet); any other failure is
+    # logged and treated as empty.
     target = path or default_trust_path()
     try:
         with open(target, "r", encoding="utf-8") as handle:
@@ -113,7 +132,19 @@ def load_trust_state(path=None):
 
 
 def _normalize_trust_state(loaded):
-    """Return a well-formed approvals mapping from whatever was on disk."""
+    """Return a well-formed approvals mapping from whatever was on disk.
+
+    Parameters
+    ----------
+    loaded : object
+        The parsed JSON, of any shape.
+
+    Returns
+    -------
+    dict
+        ``version`` and a ``scripts`` mapping of path to approval.
+    """
+    # Anything not shaped like the approvals file counts as no approvals.
     if not isinstance(loaded, dict):
         return empty_trust_state()
 
@@ -121,6 +152,7 @@ def _normalize_trust_state(loaded):
     if not isinstance(entries, dict):
         return empty_trust_state()
 
+    # Keep only well-formed entries, with their fields as clean strings.
     scripts = {}
     for key, entry in entries.items():
         if not isinstance(entry, dict):
@@ -140,7 +172,22 @@ def _normalize_trust_state(loaded):
 
 
 def save_trust_state(state, path=None):
-    """Write the approvals file atomically. Returns whether it was written."""
+    """Write the approvals file atomically. Returns whether it was written.
+
+    Parameters
+    ----------
+    state : dict
+        The approvals state to write.
+    path : str or None
+        The approvals file; None means the global default.
+
+    Returns
+    -------
+    bool
+        True when the file was written.
+    """
+    # Write a temporary file first and rename it over the target, so a crash
+    # never leaves a half-written approvals file.
     target = path or default_trust_path()
     normalized = _normalize_trust_state(state or {})
     temp_path = f"{target}.tmp"
@@ -162,7 +209,18 @@ def script_digest(absolute_path):
 
     The content, not the path: an approval must not survive an edit, which is
     the whole reason this is hashed rather than remembered by name.
+
+    Parameters
+    ----------
+    absolute_path : str
+        The script file.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 digest.
     """
+    # Hash in 64 KiB chunks so a large file is never held in memory whole.
     digest = hashlib.sha256()
     with open(absolute_path, "rb") as handle:
         for chunk in iter(lambda: handle.read(65_536), b""):
@@ -171,13 +229,46 @@ def script_digest(absolute_path):
 
 
 def is_script_trusted(state, absolute_path, digest):
-    """Return whether this exact script content has been approved before."""
+    """Return whether this exact script content has been approved before.
+
+    Parameters
+    ----------
+    state : dict
+        The approvals state.
+    absolute_path : str
+        The script file; looked up by its real path.
+    digest : str
+        The script's current SHA-256.
+
+    Returns
+    -------
+    bool
+        True only when an approval exists for this path and this digest.
+    """
     entry = (state or {}).get("scripts", {}).get(os.path.realpath(absolute_path))
     return bool(entry) and entry.get("sha256") == digest
 
 
 def record_script_trust(state, absolute_path, digest, skill_name=""):
-    """Remember an approval for this script content. Returns the new state."""
+    """Remember an approval for this script content. Returns the new state.
+
+    Parameters
+    ----------
+    state : dict
+        The approvals state.
+    absolute_path : str
+        The approved script.
+    digest : str
+        The SHA-256 of the approved content.
+    skill_name : str
+        The skill the script belongs to, for the record.
+
+    Returns
+    -------
+    dict
+        A new approvals state that includes this approval.
+    """
+    # Work on a normalized copy, keyed by the script's real path.
     updated = _normalize_trust_state(state or {})
     updated["scripts"][os.path.realpath(absolute_path)] = {
         "sha256": digest,
@@ -205,7 +296,27 @@ def resolve_skill_script(record, relative, arguments=()):
     argv, the working directory, the content digest and the script's text --
     the dialog needs all of it, and the runner needs most of it, so it is
     resolved once here rather than twice in two places.
+
+    Parameters
+    ----------
+    record : dict or None
+        The attached skill's record.
+    relative : str
+        The script's path relative to the skill folder.
+    arguments : list, str or None
+        The arguments the model asked for.
+
+    Returns
+    -------
+    dict
+        Skill, paths, interpreter, argv, arguments, digest and text.
+
+    Raises
+    ------
+    SkillScriptError
+        When no skill is attached or the script cannot be run.
     """
+    # A script can only come from the skill attached to the chat tab.
     if not record:
         raise SkillScriptError(
             "No skill is attached to this chat tab, so there is no script to run."
@@ -215,42 +326,18 @@ def resolve_skill_script(record, relative, arguments=()):
     if not relative:
         raise SkillScriptError("A script path is required.")
 
-    root = record.get("resolved_directory") or record.get("directory") or ""
-    if not root or not os.path.isdir(root):
-        raise SkillScriptError(
-            f"The skill directory {root} is no longer available."
-        )
-    root = os.path.realpath(root)
+    # Locate the skill folder, then the script file inside it.
+    root = _resolve_skill_root(record)
+    absolute = _resolve_script_file(root, relative)
 
-    try:
-        # The same containment rule as every other read: resolve and refuse
-        # anything that lands outside the skill.
-        absolute = resolve_project_path(root, relative)
-    except ValueError as error:
-        raise SkillScriptError(str(error)) from error
-
-    if not os.path.isfile(absolute):
-        raise SkillScriptError(f"No such script in the skill: {relative}")
-    if os.path.basename(absolute) in IGNORED_ENTRY_NAMES:
-        raise SkillScriptError(f"{relative} is not a runnable script.")
-
-    suffix = os.path.splitext(absolute)[1].lower()
-    interpreter = INTERPRETERS.get(suffix)
-    if interpreter is None:
-        raise SkillScriptError(
-            f"{relative} cannot be run: only "
-            f"{', '.join(sorted(INTERPRETERS))} scripts are supported."
-        )
-
-    size = os.path.getsize(absolute)
-    if size > MAX_SCRIPT_PREVIEW_BYTES:
-        # The user is being asked to approve something they cannot read.
-        raise SkillScriptError(
-            f"{relative} is {size} bytes, too large to review before running."
-        )
+    # Pick the interpreter from the file extension, and refuse a script too
+    # large for the person to read before approving it.
+    interpreter = _script_interpreter(absolute, relative)
+    _check_script_reviewable(absolute, relative)
 
     safe_arguments = _normalize_arguments(arguments)
 
+    # The full text is shown in the approval dialog.
     with open(absolute, "r", encoding="utf-8", errors="replace") as handle:
         text = handle.read()
 
@@ -270,12 +357,142 @@ def resolve_skill_script(record, relative, arguments=()):
     }
 
 
+def _resolve_skill_root(record):
+    """Return the real path of the skill's folder.
+
+    Parameters
+    ----------
+    record : dict
+        The attached skill's record.
+
+    Returns
+    -------
+    str
+        The skill folder with symlinks resolved.
+
+    Raises
+    ------
+    SkillScriptError
+        When the folder no longer exists.
+    """
+    # Prefer the folder the skill was resolved to, else the listed one.
+    root = record.get("resolved_directory") or record.get("directory") or ""
+    if not root or not os.path.isdir(root):
+        raise SkillScriptError(
+            f"The skill directory {root} is no longer available."
+        )
+    return os.path.realpath(root)
+
+
+def _resolve_script_file(root, relative):
+    """Return the script's absolute path, refusing anything outside the skill.
+
+    Parameters
+    ----------
+    root : str
+        The skill folder.
+    relative : str
+        The script's path relative to ``root``.
+
+    Returns
+    -------
+    str
+        The script's resolved path.
+
+    Raises
+    ------
+    SkillScriptError
+        When the path leaves the skill, is not a file or is an ignored entry.
+    """
+    try:
+        # The same containment rule as every other read: resolve and refuse
+        # anything that lands outside the skill.
+        absolute = resolve_project_path(root, relative)
+    except ValueError as error:
+        raise SkillScriptError(str(error)) from error
+
+    # The target must be a regular file and not tool metadata.
+    if not os.path.isfile(absolute):
+        raise SkillScriptError(f"No such script in the skill: {relative}")
+    if os.path.basename(absolute) in IGNORED_ENTRY_NAMES:
+        raise SkillScriptError(f"{relative} is not a runnable script.")
+    return absolute
+
+
+def _script_interpreter(absolute, relative):
+    """Return the interpreter command for a script, from its extension.
+
+    Parameters
+    ----------
+    absolute : str
+        The script's resolved path.
+    relative : str
+        The script's path as the model named it, for the message.
+
+    Returns
+    -------
+    tuple of str
+        The interpreter command from ``INTERPRETERS``.
+
+    Raises
+    ------
+    SkillScriptError
+        When the extension has no known interpreter.
+    """
+    suffix = os.path.splitext(absolute)[1].lower()
+    interpreter = INTERPRETERS.get(suffix)
+    if interpreter is None:
+        raise SkillScriptError(
+            f"{relative} cannot be run: only "
+            f"{', '.join(sorted(INTERPRETERS))} scripts are supported."
+        )
+    return interpreter
+
+
+def _check_script_reviewable(absolute, relative):
+    """Refuse a script too large to show in the approval dialog.
+
+    Parameters
+    ----------
+    absolute : str
+        The script's resolved path.
+    relative : str
+        The script's path as the model named it, for the message.
+
+    Raises
+    ------
+    SkillScriptError
+        When the file is larger than ``MAX_SCRIPT_PREVIEW_BYTES``.
+    """
+    size = os.path.getsize(absolute)
+    if size > MAX_SCRIPT_PREVIEW_BYTES:
+        # The user is being asked to approve something they cannot read.
+        raise SkillScriptError(
+            f"{relative} is {size} bytes, too large to review before running."
+        )
+
+
 def _normalize_arguments(arguments):
     """Return the model's arguments as a list of plain strings.
 
     Each becomes one argv element, so nothing needs quoting and nothing can
     inject a second command; a mapping or a nested list is not an argument
-    list and is refused rather than stringified into something surprising.
+    list is refused rather than stringified into something surprising.
+
+    Parameters
+    ----------
+    arguments : list, tuple, str or None
+        The arguments the model sent.
+
+    Returns
+    -------
+    list of str
+        One string per argument.
+
+    Raises
+    ------
+    SkillScriptError
+        When the arguments are not a list of strings or numbers.
     """
     if arguments in (None, ""):
         return []
@@ -297,12 +514,37 @@ def _normalize_arguments(arguments):
 
 
 def script_approval_needed(state, resolved):
-    """Return whether the user still has to be asked about this script."""
+    """Return whether the user still has to be asked about this script.
+
+    Parameters
+    ----------
+    state : dict
+        The approvals state.
+    resolved : dict
+        The script from :func:`resolve_skill_script`.
+
+    Returns
+    -------
+    bool
+        True when this content has not been approved yet.
+    """
     return not is_script_trusted(state, resolved["absolute"], resolved["digest"])
 
 
 def bounded_script_limits(settings=None):
-    """Return the (timeout, max bytes) a script run is held to."""
+    """Return the (timeout, max bytes) a script run is held to.
+
+    Parameters
+    ----------
+    settings : dict or None
+        The assistant settings mapping.
+
+    Returns
+    -------
+    tuple of (int, int)
+        Seconds (at least 1) and output bytes (at least 1024).
+    """
+    # Each value falls back to its default when missing or not a number.
     settings = settings or {}
     try:
         timeout = max(1, int(settings.get("skill_script_timeout_s")))
@@ -321,6 +563,18 @@ def script_environment(resolved, base_env=None):
     A copy of the current one plus the skill's own directory, so a script can
     find its references without guessing where it was installed -- which is
     what a skill written for another tool's layout would otherwise have to do.
+
+    Parameters
+    ----------
+    resolved : dict
+        The script from :func:`resolve_skill_script`.
+    base_env : dict or None
+        The environment to copy; None means the current one.
+
+    Returns
+    -------
+    dict
+        The child's environment.
     """
     env = dict(base_env if base_env is not None else os.environ)
     env["SPYDER_AI_SKILL_DIR"] = resolved["root"]
@@ -335,13 +589,27 @@ def build_skill_script_instructions(record, scripts_enabled=True):
     switched script execution off -- in which case the model is not told the
     tool exists, rather than being invited to ask for something that will
     always be refused.
+
+    Parameters
+    ----------
+    record : dict or None
+        The attached skill's record.
+    scripts_enabled : bool
+        Whether script execution is switched on.
+
+    Returns
+    -------
+    str
+        The prompt section, or "".
     """
+    # Nothing to describe without a skill or with scripts switched off.
     if not record or not scripts_enabled:
         return ""
 
     from spyder_ai_assistant.utils.runtime_bridge import RUNTIME_REQUEST_TAG
     from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_RUN_SCRIPT
 
+    # The example request uses the first script so it is copyable as is.
     scripts = list_runnable_scripts(record)
     if not scripts:
         return ""
@@ -370,17 +638,41 @@ def list_runnable_scripts(record):
     Looks through the whole skill rather than only ``scripts/``: real skills
     keep their helpers beside ``SKILL.md``, so requiring the conventional
     folder would hide every one of them.
+
+    Parameters
+    ----------
+    record : dict
+        The skill's record.
+
+    Returns
+    -------
+    list of str
+        Script paths relative to the skill folder, in name order.
     """
     root = record.get("resolved_directory") or record.get("directory") or ""
     found = []
 
     def walk(directory, prefix, depth):
+        """Append the runnable scripts under ``directory`` to ``found``.
+
+        Parameters
+        ----------
+        directory : str
+            The folder to list.
+        prefix : str
+            Its path relative to the skill root, ending in "/" (or empty).
+        depth : int
+            Its depth below the skill root, starting at 1.
+        """
+        # Look two levels deep at most, like the prompt inventory.
         if depth > 2:
             return
         try:
             entries = sorted(os.scandir(directory), key=lambda entry: entry.name)
         except OSError:
             return
+        # Skip hidden and ignored entries; enter folders; keep files whose
+        # extension has an interpreter.
         for entry in entries:
             if entry.name.startswith(".") or entry.name in IGNORED_ENTRY_NAMES:
                 continue

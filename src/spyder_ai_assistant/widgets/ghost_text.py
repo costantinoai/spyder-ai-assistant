@@ -80,25 +80,41 @@ class _GhostEventFilter(QObject):
     """
 
     def __init__(self, manager, editor):
+        """Keep the manager to route events to.
+
+        Parameters
+        ----------
+        manager : GhostTextManager
+            The manager of the editor's ghost text.
+        editor : CodeEditor
+            The editor; it becomes the filter's Qt parent.
+        """
         super().__init__(editor)
         self._manager = manager
         self._editor = editor
         self._manual_shortcut_override_active = False
 
     def eventFilter(self, obj, event):
-        """Intercept key events for ghost text acceptance/dismissal."""
-        if event.type() == QEvent.Wheel:
-            self._manager.pause_for_scroll()
+        """Intercept key events for ghost text acceptance/dismissal.
+
+        Parameters
+        ----------
+        obj : QObject
+            The editor or its viewport.
+        event : QEvent
+            The event about to be delivered.
+
+        Returns
+        -------
+        bool
+            True when the event was consumed here and the editor must not
+            see it.
+        """
+        # Scrolling, focus changes and clicks update the manager's state but
+        # always reach the editor.
+        if self._route_pointer_and_focus_event(event):
             return False
-        if event.type() == QEvent.FocusOut:
-            self._manager.on_editor_focus_out(event)
-            return False
-        if event.type() == QEvent.FocusIn:
-            self._manager.resume_suggestions("focus_regained", only_if="focus_loss")
-            return False
-        if event.type() == QEvent.MouseButtonPress:
-            self._manager.clear(reason="mouse")
-            return False
+        # Only key events matter from here on.
         if event.type() not in (QEvent.ShortcutOverride, QEvent.KeyPress):
             return False
         if event.type() == QEvent.KeyPress:
@@ -107,48 +123,144 @@ class _GhostEventFilter(QObject):
             # Spyder's own Ctrl+Space, which never reaches request_completion).
             self._manager.resume_suggestions("keypress")
 
+        # The manual suggestion key works whether or not a ghost is shown.
         if is_manual_completion_shortcut(event):
-            if event.type() == QEvent.ShortcutOverride:
-                self._manual_shortcut_override_active = True
-                logger.info(
-                    "Editor-level manual AI completion shortcut override intercepted on %s",
-                    obj.__class__.__name__,
-                )
-                self._manager.request_completion()
-                return True
+            return self._handle_manual_shortcut(obj, event)
 
-            if self._manual_shortcut_override_active:
-                self._manual_shortcut_override_active = False
-                return True
+        key = event.key()
+        modifiers = event.modifiers()
 
+        # Without a visible ghost the editor handles every other key.
+        if not self._manager.has_suggestion():
+            return False
+
+        # Qt first asks whether a shortcut should take the key, then sends
+        # the key press itself; the two are handled apart.
+        if event.type() == QEvent.ShortcutOverride:
+            return self._reserve_ghost_keys(event, key, modifiers)
+        return self._handle_ghost_keypress(obj, event, key, modifiers)
+
+    def _route_pointer_and_focus_event(self, event):
+        """Pass scroll, focus and mouse events on to the manager.
+
+        Parameters
+        ----------
+        event : QEvent
+            The event about to be delivered.
+
+        Returns
+        -------
+        bool
+            True when the event was one of these kinds.
+        """
+        # Scrolling means reading elsewhere: pause suggestions.
+        if event.type() == QEvent.Wheel:
+            self._manager.pause_for_scroll()
+            return True
+        # Focus leaving pauses; focus coming back lifts only a focus pause.
+        if event.type() == QEvent.FocusOut:
+            self._manager.on_editor_focus_out(event)
+            return True
+        if event.type() == QEvent.FocusIn:
+            self._manager.resume_suggestions("focus_regained", only_if="focus_loss")
+            return True
+        # A click moves the cursor away from the suggestion.
+        if event.type() == QEvent.MouseButtonPress:
+            self._manager.clear(reason="mouse")
+            return True
+        return False
+
+    def _handle_manual_shortcut(self, obj, event):
+        """Request a suggestion for Ctrl+Shift+Space and consume the key.
+
+        Qt may deliver the key twice: first as a shortcut override, then as
+        a key press. The request is made once, on the first of the two.
+
+        Parameters
+        ----------
+        obj : QObject
+            The editor or its viewport (named in the log).
+        event : QKeyEvent
+            The shortcut override or key press event.
+
+        Returns
+        -------
+        bool
+            Always True: the key is consumed.
+        """
+        # The override comes first: request now and remember it.
+        if event.type() == QEvent.ShortcutOverride:
+            self._manual_shortcut_override_active = True
             logger.info(
-                "Editor-level manual AI completion keypress intercepted on %s",
+                "Editor-level manual AI completion shortcut override intercepted on %s",
                 obj.__class__.__name__,
             )
             self._manager.request_completion()
             return True
 
-        key = event.key()
-        modifiers = event.modifiers()
+        # The key press that follows the override: already handled.
+        if self._manual_shortcut_override_active:
+            self._manual_shortcut_override_active = False
+            return True
 
-        if not self._manager.has_suggestion():
-            return False
+        # A key press without an override before it.
+        logger.info(
+            "Editor-level manual AI completion keypress intercepted on %s",
+            obj.__class__.__name__,
+        )
+        self._manager.request_completion()
+        return True
 
-        if event.type() == QEvent.ShortcutOverride:
-            # Reserve only ghost acceptance/dismissal keys here. Mutating the
-            # document during ShortcutOverride would handle a printable key
-            # twice when Qt subsequently delivers KeyPress.
-            if key in (Qt.Key_Tab, Qt.Key_Escape) or (
-                key == Qt.Key_Right and modifiers & Qt.AltModifier
-            ):
-                event.accept()
-                return True
-            if modifiers & (Qt.ControlModifier | Qt.MetaModifier):
-                # Native completion, Save and other Spyder shortcuts must see
-                # the real document, with temporary ghost text removed.
-                self._manager.clear(reason="native_shortcut")
-            return False
+    def _reserve_ghost_keys(self, event, key, modifiers):
+        """Claim the ghost keys during a shortcut override.
 
+        Parameters
+        ----------
+        event : QKeyEvent
+            The shortcut override event.
+        key : int
+            Qt key code.
+        modifiers : Qt.KeyboardModifiers
+            Modifier keys held.
+
+        Returns
+        -------
+        bool
+            True when the key is kept for the ghost text.
+        """
+        # Reserve only ghost acceptance/dismissal keys here. Mutating the
+        # document during ShortcutOverride would handle a printable key
+        # twice when Qt subsequently delivers KeyPress.
+        if key in (Qt.Key_Tab, Qt.Key_Escape) or (
+            key == Qt.Key_Right and modifiers & Qt.AltModifier
+        ):
+            event.accept()
+            return True
+        if modifiers & (Qt.ControlModifier | Qt.MetaModifier):
+            # Native completion, Save and other Spyder shortcuts must see
+            # the real document, with temporary ghost text removed.
+            self._manager.clear(reason="native_shortcut")
+        return False
+
+    def _handle_ghost_keypress(self, obj, event, key, modifiers):
+        """Accept, dismiss or advance the visible ghost text for one key.
+
+        Parameters
+        ----------
+        obj : QObject
+            The editor or its viewport (named in the log).
+        event : QKeyEvent
+            The key press event.
+        key : int
+            Qt key code.
+        modifiers : Qt.KeyboardModifiers
+            Modifier keys held.
+
+        Returns
+        -------
+        bool
+            True when the key was consumed by the ghost text.
+        """
         logger.debug(
             "Ghost keypress intercepted: key=%r text=%r target=%s",
             key,
@@ -156,6 +268,7 @@ class _GhostEventFilter(QObject):
             obj.__class__.__name__,
         )
 
+        # Alt+Right accepts the next word.
         if (
             key == Qt.Key_Right
             and modifiers == Qt.AltModifier
@@ -163,6 +276,7 @@ class _GhostEventFilter(QObject):
         ):
             return True
 
+        # Alt+Shift+Right accepts the next line.
         if (
             key == Qt.Key_Right
             and modifiers == (Qt.AltModifier | Qt.ShiftModifier)
@@ -188,6 +302,7 @@ class _GhostEventFilter(QObject):
             return False
 
         else:
+            # A typed character that matches the suggestion advances it.
             if self._manager.try_accept_typed_text(event):
                 return True
 
@@ -209,6 +324,15 @@ class _CompletionPopupWatcher(QObject):
     """
 
     def __init__(self, manager, completion_widget):
+        """Keep the manager to inform about the popup.
+
+        Parameters
+        ----------
+        manager : GhostTextManager
+            The manager of the editor's ghost text.
+        completion_widget : QWidget
+            Spyder's completion popup; it becomes the watcher's Qt parent.
+        """
         super().__init__(completion_widget)
         self._manager = manager
 
@@ -268,6 +392,29 @@ class GhostTextManager:
         manual_only=False,
         ghost_palette=None,
     ):
+        """Set up the state, timers and event filters for one editor.
+
+        Parameters
+        ----------
+        editor : CodeEditor
+            The Spyder editor to manage.
+        lifecycle_callback : callable, optional
+            Receives each lifecycle event (shown, accepted, dismissed...).
+        manual_completion_requester : callable, optional
+            Requests an AI-only completion for the shortcut.
+        idle_completion_delay_ms : int
+            Pause after typing before an automatic request.
+        post_accept_completion_delay_ms : int
+            Pause after an accepted suggestion before the next request.
+        native_popup_policy : str
+            How ghost text and Spyder's popup share the editor.
+        ai_available : callable, optional
+            Returns whether the AI side can deliver suggestions now.
+        manual_only : bool
+            Only request suggestions on the shortcut.
+        ghost_palette : callable, optional
+            Returns the colours of the suggestion text.
+        """
         self._editor = editor
         self._lifecycle_callback = lifecycle_callback
         self._manual_completion_requester = manual_completion_requester
@@ -286,6 +433,7 @@ class GhostTextManager:
         self._native_popup_policy = DEFAULT_NATIVE_POPUP_POLICY
         self._ai_available = ai_available
         self.set_native_popup_policy(native_popup_policy)
+        # The visible suggestion and where it was generated for.
         self._ghost_active = False
         self._ghost_text = ""
         self._target = None
@@ -296,19 +444,53 @@ class GhostTextManager:
         # applying extra selections (gray overlay) on the range.
         self._ghost_start = -1
         self._ghost_end = -1
+        # Manual-request de-duplication: when and where the last one was.
+        self._last_manual_request_at = 0.0
+        self._last_manual_request_state = None
+        # Timers for the automatic suggestions: after an idle pause and
+        # right after an accepted suggestion.
+        self._create_completion_timers(
+            editor, idle_completion_delay_ms, post_accept_completion_delay_ms
+        )
+        # Key, focus and popup event filters on the editor.
+        self._install_event_filters(editor)
+
+        # Auto-clear ghost text when the user clicks elsewhere or uses
+        # arrow keys. This handler doesn't fire during our own insertions
+        # because we block editor signals during those operations.
+        editor.cursorPositionChanged.connect(self._on_cursor_moved)
+        editor.textChanged.connect(self._schedule_idle_completion)
+        editor.verticalScrollBar().sliderPressed.connect(self.pause_for_scroll)
+
+    def _create_completion_timers(self, editor, idle_completion_delay_ms,
+                                  post_accept_completion_delay_ms):
+        """Create the single-shot timers of the automatic suggestions.
+
+        Parameters
+        ----------
+        editor : CodeEditor
+            Parent of the timers, so they die with the editor.
+        idle_completion_delay_ms : int
+            Pause after typing before a suggestion is requested; clamped to
+            the allowed range.
+        post_accept_completion_delay_ms : int
+            Pause after an accepted suggestion before the next request;
+            clamped to the allowed range.
+        """
+        # Idle timer: restarted on every edit, fires after the pause.
         self._idle_completion_delay_ms = bounded_int(
             idle_completion_delay_ms,
             ASSISTANT_CONF_DEFAULTS["idle_completion_delay_ms"],
             *ASSISTANT_OPTION_RANGES["idle_completion_delay_ms"],
         )
-        self._last_manual_request_at = 0.0
-        self._last_manual_request_state = None
         self._idle_completion_timer = QTimer(editor)
         self._idle_completion_timer.setSingleShot(True)
         self._idle_completion_timer.setInterval(self._idle_completion_delay_ms)
         self._idle_completion_timer.timeout.connect(
             self._request_idle_completion
         )
+        # Post-accept timer: asks for the next suggestion soon after one is
+        # accepted, so the person can keep going with Tab.
         self._post_accept_completion_timer = QTimer(editor)
         self._post_accept_completion_timer.setSingleShot(True)
         self._post_accept_completion_delay_ms = bounded_int(
@@ -325,11 +507,21 @@ class GhostTextManager:
             self._request_post_accept_completion
         )
 
+    def _install_event_filters(self, editor):
+        """Install the key filter on the editor and the popup watcher.
+
+        Parameters
+        ----------
+        editor : CodeEditor
+            The editor to watch.
+        """
         # Event filter for key interception (Tab/Escape/any key).
         # Must be a proper QObject subclass for installEventFilter.
         self._event_filter = _GhostEventFilter(self, editor)
         editor.installEventFilter(self._event_filter)
         self._event_targets = [editor]
+        # The viewport receives the mouse and wheel events, so it gets the
+        # same filter when it is a separate widget.
         viewport = getattr(editor, "viewport", None)
         if callable(viewport):
             viewport = viewport()
@@ -345,13 +537,6 @@ class GhostTextManager:
                 self, editor.completion_widget
             )
             editor.completion_widget.installEventFilter(self._popup_watcher)
-
-        # Auto-clear ghost text when the user clicks elsewhere or uses
-        # arrow keys. This handler doesn't fire during our own insertions
-        # because we block editor signals during those operations.
-        editor.cursorPositionChanged.connect(self._on_cursor_moved)
-        editor.textChanged.connect(self._schedule_idle_completion)
-        editor.verticalScrollBar().sliderPressed.connect(self.pause_for_scroll)
 
     def set_native_popup_policy(self, policy):
         """Choose how ghost text shares the editor with Spyder's popup.
@@ -468,8 +653,51 @@ class GhostTextManager:
             self._log_suppressed("editor cursor no longer matches the target", target)
             return False
 
+        # Put the gray text into the document and mark it as active.
+        self._insert_ghost_text(text, target)
+        self._ghost_active = True
+
+        # Apply one overlay selection on top of the inserted formatting so
+        # the ghost style survives highlighter refreshes and stays visible.
+        self._apply_ghost_extra_selection()
+
+        # Log and report the shown suggestion.
+        logger.debug("Ghost text shown: %d chars", len(text))
+        logger.info(
+            "Ghost text shown: chars=%d target=%s insert_offset=%s display_offset=%s preview=%r",
+            len(text),
+            self._target,
+            self._insert_offset,
+            self._display_cursor_offset,
+            text[:100],
+        )
+        self._emit_lifecycle_event(
+            "shown",
+            chars=len(text),
+            target=dict(self._target or {}),
+        )
+        return True
+
+    def _insert_ghost_text(self, text, target):
+        """Insert ``text`` in gray at the target offset, as one undo step.
+
+        The editor's signals are blocked and the modified flag restored, so
+        the insertion neither triggers a new request nor marks the file as
+        changed; the cursor is put back where the person left it.
+
+        Parameters
+        ----------
+        text : str
+            The suggestion.
+        target : dict or None
+            Where it was generated for; ``insert_offset`` (Qt UTF-16
+            offset) defaults to the cursor position.
+        """
         self._ghost_text = text
         self._target = target or {}
+        # Where to insert, clamped to the document, and where the cursor
+        # must end up: after the inserted text when it goes in before the
+        # cursor, else unchanged.
         cursor = self._editor.textCursor()
         original_pos = cursor.position()
         insert_offset = int(self._target.get("insert_offset", original_pos))
@@ -494,6 +722,7 @@ class GhostTextManager:
             insert_cursor.insertText(text, ghost_format)
             insert_cursor.endEditBlock()
 
+            # Remember the inserted range for removal and the overlay.
             self._ghost_start = insert_offset
             self._ghost_end = insert_offset + utf16_length(text)
             self._insert_offset = insert_offset
@@ -509,28 +738,6 @@ class GhostTextManager:
             # Restore the modified flag so ghost text doesn't make the
             # file tab show a "dirty" indicator.
             doc.setModified(was_modified)
-
-        self._ghost_active = True
-
-        # Apply one overlay selection on top of the inserted formatting so
-        # the ghost style survives highlighter refreshes and stays visible.
-        self._apply_ghost_extra_selection()
-
-        logger.debug("Ghost text shown: %d chars", len(text))
-        logger.info(
-            "Ghost text shown: chars=%d target=%s insert_offset=%s display_offset=%s preview=%r",
-            len(text),
-            self._target,
-            self._insert_offset,
-            self._display_cursor_offset,
-            text[:100],
-        )
-        self._emit_lifecycle_event(
-            "shown",
-            chars=len(text),
-            target=dict(self._target or {}),
-        )
-        return True
 
     def pause_for_scroll(self):
         """Dismiss ghost text and pause automatic suggestions while reading."""
@@ -740,6 +947,8 @@ class GhostTextManager:
         if not self._ghost_active:
             return False
 
+        # Only a plain printable character that the suggestion starts with
+        # can be typed through.
         text = event.text() or ""
         modifiers = event.modifiers()
         if (
@@ -752,6 +961,7 @@ class GhostTextManager:
         if not self._ghost_text.startswith(text):
             return False
 
+        # Remember the suggestion, then turn the typed part into real text.
         full_text = self._ghost_text
         remainder = full_text[len(text):]
         insert_offset = self._insert_offset
@@ -760,37 +970,10 @@ class GhostTextManager:
         self.clear(reason="accepted", record_event=False)
         self._insert_real_text(text, insert_offset, display_offset)
 
+        # Show the rest of the suggestion after the typed text, or finish
+        # when nothing is left.
         if remainder:
-            cursor = self._editor.textCursor()
-            self.show_suggestion(
-                remainder,
-                target={
-                    "offset": cursor.position(),
-                    "line": cursor.blockNumber(),
-                    "column": cursor.columnNumber(),
-                    "insert_offset": (
-                        insert_offset + utf16_length(text)
-                        if isinstance(insert_offset, int) and insert_offset >= 0
-                        else cursor.position()
-                    ),
-                },
-            )
-            logger.debug(
-                "Ghost text advanced by typed prefix: %r (%d chars remain)",
-                text,
-                len(remainder),
-            )
-            logger.info(
-                "Ghost text advanced by typed prefix %r (%d chars remain)",
-                text,
-                len(remainder),
-            )
-            self._emit_lifecycle_event(
-                "advanced",
-                method="typed",
-                chars=len(text),
-                remaining_chars=len(remainder),
-            )
+            self._show_remainder_after_typing(text, remainder, insert_offset)
         else:
             logger.debug("Ghost text fully accepted by typing: %r", text)
             logger.info("Ghost text fully accepted by typing: %r", text)
@@ -803,6 +986,51 @@ class GhostTextManager:
             )
 
         return True
+
+    def _show_remainder_after_typing(self, text, remainder, insert_offset):
+        """Show what is left of a suggestion after part of it was typed.
+
+        Parameters
+        ----------
+        text : str
+            The typed characters, now real text.
+        remainder : str
+            The rest of the suggestion.
+        insert_offset : int
+            Where the original suggestion was inserted (Qt offset), or -1.
+        """
+        # The remainder goes right after the typed text; without a known
+        # insert offset it goes at the cursor.
+        cursor = self._editor.textCursor()
+        self.show_suggestion(
+            remainder,
+            target={
+                "offset": cursor.position(),
+                "line": cursor.blockNumber(),
+                "column": cursor.columnNumber(),
+                "insert_offset": (
+                    insert_offset + utf16_length(text)
+                    if isinstance(insert_offset, int) and insert_offset >= 0
+                    else cursor.position()
+                ),
+            },
+        )
+        logger.debug(
+            "Ghost text advanced by typed prefix: %r (%d chars remain)",
+            text,
+            len(remainder),
+        )
+        logger.info(
+            "Ghost text advanced by typed prefix %r (%d chars remain)",
+            text,
+            len(remainder),
+        )
+        self._emit_lifecycle_event(
+            "advanced",
+            method="typed",
+            chars=len(text),
+            remaining_chars=len(remainder),
+        )
 
     def request_completion(self, source="manual"):
         """Manually trigger a completion request.
@@ -953,10 +1181,6 @@ class GhostTextManager:
             # Identify our own selection by the format we give it: italic with
             # a translucent background and a dotted underline. Spyder's own
             # extra selections do not use that combination.
-            #
-            # This used to also require a grey the palette stopped emitting
-            # long ago, which made the predicate always true and left the
-            # selection in place. Only the undo of the inserted text hid it.
             existing = self._editor.extraSelections()
             filtered = [
                 s for s in existing
@@ -1124,9 +1348,9 @@ class GhostTextManager:
     def _log_suppressed(self, reason, target):
         """Log one suppressed suggestion with the concrete reason.
 
-        Every early exit in ``show_suggestion`` used to be silent, which made
-        live logs ambiguous (the plugin could only guess "target moved").
-        Naming the reason keeps validation evidence unambiguous.
+        Every early exit in ``show_suggestion`` names its reason here, so the
+        live log says why a suggestion was not shown instead of leaving the
+        reader to guess ("target moved"?).
         """
         try:
             cursor_pos = self._editor.textCursor().position()

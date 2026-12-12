@@ -479,6 +479,21 @@ class MessageList(QScrollArea):
         # theme; user messages never register code blocks, so the Copy and
         # Apply indices stay with the first one.
         self._user_renderer = self._build_renderer(ROLE_USER)
+        # The messages and the streaming answer, then the scroll behaviour
+        # with its jump-to-bottom button, then the column the bubbles go in.
+        self._init_stream_state()
+        self._init_scroll_state()
+        self._build_canvas()
+        self._placeholder_row = None
+        self._show_placeholder()
+
+    def _init_stream_state(self):
+        """Start with no rows and no streaming answer, and set the render timer.
+
+        Streamed chunks are rendered in frames rather than one by one; the
+        single-shot timer schedules the next frame.
+        """
+        # The bubble rows, and the answer being streamed into its bubble.
         self._rows = []
         self._stream = StreamBuffer()
         self._stream_bubble = None
@@ -494,6 +509,8 @@ class MessageList(QScrollArea):
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self._render_stream)
 
+    def _init_scroll_state(self):
+        """Set up following the bottom, the scroll timer and the scroll button."""
         # Scroll state. ``_follow_bottom`` is the reader's intent: True while
         # they sit at the end of the conversation, False once they scroll up
         # to read. ``_programmatic_scroll`` marks moves this widget makes
@@ -507,7 +524,7 @@ class MessageList(QScrollArea):
 
         # Built before the scrollbar signals are connected: their handlers
         # position this button, and the first range change can arrive as
-        # soon as the canvas is installed below.
+        # soon as _build_canvas installs the canvas.
         self._scroll_btn = QToolButton(self)
         self._scroll_btn.setObjectName("aiChatScrollBottom")
         self._scroll_btn.setText("↓")
@@ -520,6 +537,12 @@ class MessageList(QScrollArea):
         self.verticalScrollBar().valueChanged.connect(self._on_scroll_moved)
         self.verticalScrollBar().rangeChanged.connect(self._on_scroll_range_changed)
 
+    def _build_canvas(self):
+        """Create the transparent column the bubbles are stacked in.
+
+        A stretch at the end keeps the bubbles at the top while they do not
+        fill the view.
+        """
         self._canvas = QWidget()
         self._canvas.setStyleSheet("background: transparent;")
         self._column = QVBoxLayout(self._canvas)
@@ -527,9 +550,6 @@ class MessageList(QScrollArea):
         self._column.setSpacing(self._tokens.bubble_spacing)
         self._column.addStretch(1)
         self.setWidget(self._canvas)
-
-        self._placeholder_row = None
-        self._show_placeholder()
 
     # --- appearance ------------------------------------------------------
     @staticmethod
@@ -735,9 +755,17 @@ class MessageList(QScrollArea):
         row = MessageRow(bubble, role, parent=self._canvas)
         row.source = text
         self._fit_row_width(row, text)
-        # Insert before the trailing stretch so rows stay at the top.
-        self._column.insertWidget(self._column.count() - 1, row)
-        self._rows.append(row)
+        # A notice that arrives while a reply streams goes above that reply,
+        # so the reply keeps growing at the bottom; everything else goes
+        # last, before the trailing stretch that keeps rows at the top.
+        if role == ROLE_NOTICE and self._stream_row is not None:
+            column_index = self._column.indexOf(self._stream_row)
+            rows_index = self._rows.index(self._stream_row)
+        else:
+            column_index = self._column.count() - 1
+            rows_index = len(self._rows)
+        self._column.insertWidget(column_index, row)
+        self._rows.insert(rows_index, row)
         self._scroll_to_bottom()
         return bubble
 
@@ -945,6 +973,8 @@ class MessageList(QScrollArea):
             self._stream_dirty = False
             self._stream.clear()
             self._renderer.clear_code_blocks()
+            # Highlighted code belongs to the conversation that is gone.
+            self._renderer.clear_highlight_cache()
             # An emptied tab is an empty tab: the guidance comes back rather
             # than leaving a blank pane behind.
             self._show_placeholder()

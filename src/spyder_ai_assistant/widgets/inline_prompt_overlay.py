@@ -40,10 +40,22 @@ class InlinePromptOverlay(QFrame):
     sig_closed = Signal()
 
     def __init__(self, editor, target_label="", tokens=None):
+        """Build the box as a child of ``editor``, in the ready state.
+
+        Parameters
+        ----------
+        editor : QWidget
+            The code editor the box floats over.
+        target_label : str
+            What the instruction applies to, for the state line.
+        tokens : dict, optional
+            Design tokens for the stylesheet; unstyled when None.
+        """
         super().__init__(editor)
         self._editor = editor
         self._target_label = target_label
 
+        # Two rows: the input with its Cancel button, then the state line.
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 6)
         layout.setSpacing(4)
@@ -63,10 +75,12 @@ class InlinePromptOverlay(QFrame):
         row.addWidget(self.cancel_button)
         layout.addLayout(row)
 
+        # The state line wraps, so a long error stays readable.
         self.status = QLabel(self)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
 
+        # Style from the theme when there is one, then start ready to type.
         if tokens is not None:
             self.setStyleSheet(inline_prompt_qss(tokens))
         self.set_ready()

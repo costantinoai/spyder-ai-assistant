@@ -28,7 +28,20 @@ logger = logging.getLogger(__name__)
 
 
 def describe_target(target):
-    """How the box names what the instruction applies to."""
+    """How the box names what the instruction applies to.
+
+    Parameters
+    ----------
+    target : dict
+        The target from ``resolve_inline_target``: ``kind`` and, for a
+        function or class, ``name``.
+
+    Returns
+    -------
+    str
+        A short phrase such as "the selection" or "the function `f`".
+    """
+    # A selection and a line have no name; a block is named by its kind.
     if target["kind"] == "selection":
         return "the selection"
     if target["kind"] == "line":
@@ -63,6 +76,11 @@ class InlinePromptController(QObject):
         tokens_provider=None,
         parent=None,
     ):
+        """Store the collaborators and listen for detached answers.
+
+        The parameters are described in the class docstring; ``parent`` is
+        the Qt parent.
+        """
         super().__init__(parent)
         self._pane = pane
         self._review = review
@@ -72,12 +90,15 @@ class InlinePromptController(QObject):
         self._tokens_provider = tokens_provider or (lambda: None)
         # editor -> {"overlay", "target", "request_id"} for each open box.
         self._sessions = {}
+        # Every detached answer passes here; those of other callers are
+        # ignored by request id.
         pane.sig_detached_response.connect(self._on_response)
         pane.sig_detached_error.connect(self._on_error)
 
     # --- opening and closing -----------------------------------------------------
     def open(self, editor):
         """Open the box on ``editor``, or focus the one already open there."""
+        # A box already open on this editor is brought back, not doubled.
         session = self._sessions.get(editor)
         if session is not None:
             session["overlay"].open_at_cursor(session["target"]["end"])
@@ -86,6 +107,8 @@ class InlinePromptController(QObject):
         # Ghost text first: a visible suggestion is text in the document and
         # would otherwise become part of the target.
         self._pause_ghost(editor)
+        # The target: the selection, else the function, class or line at
+        # the cursor (lines are counted from 1).
         cursor = editor.textCursor()
         target = resolve_inline_target(
             editor.toPlainText(),
@@ -93,6 +116,7 @@ class InlinePromptController(QObject):
             cursor.selectionEnd(),
             cursor.blockNumber() + 1,
         )
+        # The box names its target and takes the current theme.
         overlay = InlinePromptOverlay(
             editor, target_label=describe_target(target), tokens=self._tokens_provider()
         )
@@ -101,6 +125,7 @@ class InlinePromptController(QObject):
             "target": target,
             "request_id": "",
         }
+        # The box's three events, each routed by its editor.
         overlay.sig_submitted.connect(lambda text: self._send(editor, text))
         overlay.sig_cancel_requested.connect(lambda: self._cancel(editor))
         overlay.sig_closed.connect(lambda: self._closed(editor))
@@ -111,17 +136,21 @@ class InlinePromptController(QObject):
 
     def close(self, editor):
         """Close the box on ``editor``, cancelling its request if one runs."""
+        # Closing the overlay emits sig_closed, which does the clean-up.
         session = self._sessions.get(editor)
         if session is not None:
             session["overlay"].close_overlay()
 
     def _closed(self, editor):
         """The box closed: drop its request, give ghost text back."""
+        # Forget the box; a second close signal finds nothing to do.
         session = self._sessions.pop(editor, None)
         if session is None:
             return
+        # An answer still on its way is no longer wanted.
         if session["request_id"]:
             self._pane.cancel_detached_request(session["request_id"])
+        # Free the overlay and let suggestions appear again.
         session["overlay"].deleteLater()
         self._resume_ghost(editor)
 
@@ -132,19 +161,23 @@ class InlinePromptController(QObject):
         if session is None:
             # A box that already closed; its session is gone.
             return
+        # The instruction, the target and the file's context as one request.
         messages = build_inline_messages(
             instruction, session["target"], self._editor_context(editor)
         )
+        # No chat model selected: the pane refuses, and the box says why.
         try:
             session["request_id"] = self._pane.send_detached_request(messages)
         except RuntimeError as error:
             session["overlay"].set_error(str(error))
             return
+        # Show which model is answering while the request runs.
         logger.info("Inline prompt request %s sent", session["request_id"])
         session["overlay"].set_busy(f"Asking {self._pane.current_model_label()}…")
 
     def _cancel(self, editor):
         """Stop the running request; the box stays open with its text."""
+        # Nothing to stop in a closed box or one that is not waiting.
         session = self._sessions.get(editor)
         if session is None:
             return
@@ -152,10 +185,12 @@ class InlinePromptController(QObject):
             self._pane.cancel_detached_request(session["request_id"])
             logger.info("Inline prompt request %s cancelled", session["request_id"])
             session["request_id"] = ""
+        # The box takes input again.
         session["overlay"].set_ready()
 
     def _session_for(self, request_id):
         """The editor and session a request belongs to, or (None, None)."""
+        # An empty id never matches, so an idle box is never picked.
         for editor, session in self._sessions.items():
             if request_id and session["request_id"] == request_id:
                 return editor, session
@@ -163,24 +198,29 @@ class InlinePromptController(QObject):
 
     def _on_error(self, request_id, message):
         """A request failed: say why in its box."""
+        # Another caller's request, or a box closed meanwhile: ignore it.
         editor, session = self._session_for(request_id)
         if session is None:
             return
+        # The request is over; the box shows the error and takes input.
         session["request_id"] = ""
         session["overlay"].set_error(message)
 
     def _on_response(self, request_id, text):
         """An answer arrived: refuse it in the box, or hand it to the review."""
+        # Another caller's answer, or a box closed meanwhile: ignore it.
         editor, session = self._session_for(request_id)
         if session is None:
             return
         session["request_id"] = ""
         overlay, target = session["overlay"], session["target"]
+        # The answer must contain one usable code block.
         try:
             code = extract_replacement_code(text)
         except InlineReplyError as error:
             overlay.set_error(str(error))
             return
+        # A change made while waiting would be overwritten: refuse instead.
         if not self._target_unchanged(editor, target):
             overlay.set_error(
                 "The code changed while the model was answering; nothing was "
@@ -198,6 +238,7 @@ class InlinePromptController(QObject):
     @staticmethod
     def _target_unchanged(editor, target):
         """Whether the editor still holds the target text where it was."""
+        # Target offsets are Qt positions; convert them before slicing.
         text = editor.toPlainText()
         start = python_index(text, target["start"])
         end = python_index(text, target["end"])

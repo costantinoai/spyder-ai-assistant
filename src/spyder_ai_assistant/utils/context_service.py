@@ -73,10 +73,13 @@ class _CacheSlot:
         2. Age is within *ttl* seconds.
         3. If *key* is given, it matches the stored key.
         """
+        # An empty slot is never valid.
         if self.value is None:
             return False
+        # A different key (another file or project) is a miss.
         if key is not None and self.key != key:
             return False
+        # Otherwise valid only while younger than the TTL.
         return (time.monotonic() - self.timestamp) < ttl
 
     def store(self, value: Any, key: Optional[str] = None) -> None:
@@ -115,6 +118,17 @@ class EditorContextService:
         editor_resolver: Callable[[], Any],
         projects_resolver: Callable[[], Any],
     ) -> None:
+        """Keep the plugin resolvers and start with empty caches.
+
+        Parameters
+        ----------
+        editor_resolver : callable
+            Returns the Spyder Editor plugin instance, or None.
+        projects_resolver : callable
+            Returns the Spyder Projects plugin instance, or None.
+        """
+        # Resolvers, not plugin objects: the plugins may appear or vanish
+        # after the service is created, so they are looked up on each call.
         self._editor_resolver = editor_resolver
         self._projects_resolver = projects_resolver
 
@@ -127,8 +141,7 @@ class EditorContextService:
     def get_full_context(self) -> dict[str, Any]:
         """Return the complete context dict for chat system prompt assembly.
 
-        Shape matches the dict previously returned by
-        ``plugin._get_editor_context()``:
+        Shape of the returned dict:
 
         .. code-block:: python
 
@@ -139,6 +152,7 @@ class EditorContextService:
                 "console":    dict,   # reserved, always empty here
             }
         """
+        # The active file decides which tabs count as "other" files.
         current_file = self.get_current_file()
         current_filename = current_file.get("filename", "")
 
@@ -155,6 +169,7 @@ class EditorContextService:
         Reads cursor position, selection, and full content from the
         current Spyder code editor.
         """
+        # No editor plugin: no active file context.
         editor_plugin = self._resolve_editor()
         if editor_plugin is None:
             return {}
@@ -175,6 +190,7 @@ class EditorContextService:
             current_filename: The active file path.  If *None*, resolved
                 from the editor plugin.
         """
+        # No editor plugin: no open files to summarise.
         editor_plugin = self._resolve_editor()
         if editor_plugin is None:
             return []
@@ -212,6 +228,7 @@ class EditorContextService:
             try:
                 project_path = projects_plugin.get_active_project_path()
             except Exception:
+                # No path readable: treat as "no active project".
                 pass
 
         # Check cache -- keyed by project path so a project switch
@@ -254,6 +271,7 @@ class EditorContextService:
 
     def _resolve_editor(self):
         """Return the Spyder Editor plugin, or *None*."""
+        # A failing resolver means the plugin is not available.
         try:
             return self._editor_resolver()
         except Exception:
@@ -261,6 +279,7 @@ class EditorContextService:
 
     def _resolve_projects(self):
         """Return the Spyder Projects plugin, or *None*."""
+        # A failing resolver means the plugin is not available.
         try:
             return self._projects_resolver()
         except Exception:

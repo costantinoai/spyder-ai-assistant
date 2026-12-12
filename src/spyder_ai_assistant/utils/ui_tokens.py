@@ -67,6 +67,7 @@ MONO_FONT_CANDIDATES = (
     "Monospace",
 )
 
+# Resolved family per candidate list, filled on first lookup.
 _font_cache: dict[tuple[str, ...], str] = {}
 
 
@@ -76,6 +77,7 @@ def resolve_font(candidates=UI_FONT_CANDIDATES, fallback="sans-serif"):
     Cached because QFontDatabase construction is not free and this is consulted
     on every stylesheet rebuild.
     """
+    # Reuse an earlier answer for the same candidate list.
     key = tuple(candidates)
     if key in _font_cache:
         return _font_cache[key]
@@ -86,6 +88,7 @@ def resolve_font(candidates=UI_FONT_CANDIDATES, fallback="sans-serif"):
     if QApplication.instance() is None:
         return fallback
 
+    # Ask Qt which families are installed and keep the first candidate found.
     try:
         installed = set(QFontDatabase().families())
     except Exception:  # pragma: no cover - only when Qt has no font backend
@@ -99,9 +102,23 @@ def resolve_font(candidates=UI_FONT_CANDIDATES, fallback="sans-serif"):
 def relative_luminance(color):
     """WCAG relative luminance for a QColor."""
     def channel(value):
+        """Linearise one 0-255 sRGB channel, as the WCAG formula defines.
+
+        Parameters
+        ----------
+        value : int
+            Channel value in 0-255.
+
+        Returns
+        -------
+        float
+            Linear-light channel value in 0-1.
+        """
+        # Scale to 0-1, then undo the sRGB gamma curve.
         value /= 255.0
         return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
 
+    # Weight the linear channels by the eye's sensitivity to each.
     return (
         0.2126 * channel(color.red())
         + 0.7152 * channel(color.green())
@@ -111,6 +128,7 @@ def relative_luminance(color):
 
 def contrast_ratio(first, second):
     """Contrast ratio between two QColors, lighter over darker."""
+    # WCAG ratio: lighter luminance over darker, each offset by 0.05.
     high = max(relative_luminance(first), relative_luminance(second))
     low = min(relative_luminance(first), relative_luminance(second))
     return (high + 0.05) / (low + 0.05)
@@ -119,6 +137,7 @@ def contrast_ratio(first, second):
 # --- Readable text -----------------------------------------------------------
 # The contrast body text needs against its background (WCAG AA).
 TEXT_CONTRAST_MIN = 4.5
+# Matches the ``rgba(r, g, b, a)`` strings :func:`tint` writes.
 _RGBA_RE = re.compile(r"rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)")
 
 
@@ -129,9 +148,11 @@ def composite(color, background):
     text against is the tint laid over the surface behind it, not the tint
     alone. Returns a QColor; an opaque ``color`` comes back unchanged.
     """
+    # A colour that is not an rgba() string is already opaque.
     match = _RGBA_RE.fullmatch(str(color).strip())
     if not match:
         return QColor(color)
+    # Blend each channel over the background in proportion to the alpha.
     alpha = float(match.group(4))
     behind = QColor(background)
     front = [int(match.group(index)) for index in (1, 2, 3)]
@@ -152,6 +173,7 @@ def readable_on(color, background, minimum=TEXT_CONTRAST_MIN):
     the pair reaches ``minimum``. A colour that already passes is returned
     untouched.
     """
+    # An invalid colour, or one that already reads, is returned as is.
     text, behind = QColor(color), QColor(background)
     if not text.isValid() or contrast_ratio(text, behind) >= minimum:
         return text.name() if text.isValid() else color
@@ -162,6 +184,8 @@ def readable_on(color, background, minimum=TEXT_CONTRAST_MIN):
     )
     step = 1 if lighter else -1
     candidate = text
+    # Step the lightness one unit at a time until the contrast is enough or
+    # the lightness runs out of range.
     while 0 < lightness < 255:
         lightness += step
         candidate = QColor.fromHsl(hue, saturation, lightness)
@@ -171,14 +195,19 @@ def readable_on(color, background, minimum=TEXT_CONTRAST_MIN):
 
 
 # --- Surfaces ----------------------------------------------------------------
+# Contrast a surface aims for against its ground, and the lowest one that
+# still reads as separate.
 SURFACE_TARGET_RATIO = 1.25
 SURFACE_FLOOR_RATIO = 1.20
+# How fast saturation bleeds per lightness step, and the most it may lose.
 _SATURATION_DECAY_SCALE = 95.0
 _MAX_SATURATION_DECAY = 0.62
 
 
 def _stepped(hue, saturation, lightness, alpha, direction, step):
     """One candidate surface: lightness moved by `step`, chroma bled by it."""
+    # Move the lightness within 0-255 and scale the saturation down with the
+    # distance travelled, capped so some colour always remains.
     moved = max(0, min(255, lightness + direction * step))
     decay = 1.0 - min(_MAX_SATURATION_DECAY, step / _SATURATION_DECAY_SCALE)
     return QColor.fromHsl(hue, int(saturation * decay), moved, alpha)
@@ -196,6 +225,7 @@ class Surface:
 
     def gradient(self, vertical=True):
         """QSS gradient string for this surface."""
+        # Top-to-bottom gradient, or a diagonal one when not vertical.
         coords = "x1:0,y1:0,x2:0,y2:1" if vertical else "x1:0,y1:0,x2:1,y2:1"
         return (
             f"qlineargradient({coords},"
@@ -219,13 +249,17 @@ def solve_surface(behind, is_dark, target=SURFACE_TARGET_RATIO, spread=None,
     picks its *light* palette, so a dark theme ends up with navy keywords on a
     grey block.
     """
+    # An unparsable ground falls back to mid grey so a surface still forms.
     pane = QColor(behind)
     if not pane.isValid():
         pane = QColor("#808080")
     hue, saturation, lightness, alpha = pane.getHsl()
+    # Lift on dark grounds and sink on light ones, unless the caller fixed it.
     go_lighter = is_dark if lighter is None else lighter
     direction = 1 if go_lighter else -1
 
+    # Walk away from the ground, remembering the best step so far, and stop
+    # at the target or at the end of the lightness range.
     best_step, best_ratio, best = 0, 1.0, pane
     for step in range(1, 140):
         candidate = _stepped(hue, saturation, lightness, alpha, direction, step)
@@ -237,6 +271,7 @@ def solve_surface(behind, is_dark, target=SURFACE_TARGET_RATIO, spread=None,
         if candidate.lightness() in (0, 255):
             break
 
+    # Spread gradient stops evenly above and below the chosen mid tone.
     mid_hue, mid_saturation, mid_lightness, mid_alpha = best.getHsl()
     gap = spread if spread is not None else max(5, best_step // 2)
     top = QColor.fromHsl(
@@ -245,6 +280,7 @@ def solve_surface(behind, is_dark, target=SURFACE_TARGET_RATIO, spread=None,
     bottom = QColor.fromHsl(
         mid_hue, mid_saturation, max(0, min(255, mid_lightness - gap)), mid_alpha
     )
+    # The hairline continues the direction of the lift.
     border = top.lighter(115) if is_dark else bottom.darker(107)
     return Surface(
         top=top.name(),
@@ -257,6 +293,7 @@ def solve_surface(behind, is_dark, target=SURFACE_TARGET_RATIO, spread=None,
 
 def tint(color, alpha):
     """An rgba() string for `color` at `alpha` (0-1), for accent washes."""
+    # An unparsable colour falls back to mid grey rather than failing.
     base = QColor(color)
     if not base.isValid():
         base = QColor("#808080")
@@ -331,11 +368,14 @@ def ghost_palette(tokens):
     accent is softened rather than used at full strength: it has to read as
     provisional text, not as a highlight.
     """
+    # Start from the accent, or a default blue when it cannot be parsed.
     accent = QColor(tokens.accent)
     if not accent.isValid():
         accent = QColor("#5ac8fa")
 
     hue, saturation, lightness, _ = accent.getHsl()
+    # Dark editors get light, muted text on a dark wash; light editors the
+    # reverse. Both keep a translucent background.
     if tokens.is_dark:
         foreground = QColor.fromHsl(hue, int(saturation * 0.55), min(235, lightness + 40))
         background = QColor.fromHsl(hue, int(saturation * 0.60), max(38, lightness - 62))
@@ -344,6 +384,7 @@ def ghost_palette(tokens):
         foreground = QColor.fromHsl(hue, int(saturation * 0.70), max(60, lightness - 55))
         background = QColor.fromHsl(hue, int(saturation * 0.45), min(232, lightness + 78))
         background.setAlpha(130)
+    # The dotted underline uses the text colour.
     underline = QColor(foreground)
     return foreground, background, underline
 
@@ -359,13 +400,18 @@ def build_tokens(theme_colors, is_dark, *, appearance=None):
     are passed in rather than read from configuration so direct updates use
     the same settings schema as the pane.
     """
+    # The pane ground and accent anchor every derived colour.
     pane = theme_colors.get("assistant_bg", "#252525" if is_dark else "#f0f0f0")
     accent = theme_colors.get("link_color", "#5ac8fa")
+    # Transcript appearance settings, with defaults filled in.
     values = resolve_appearance(appearance)
     family = values["chat_font_family"]
+    # The generic family resolves to the best installed interface font.
     if family == "sans-serif":
         family = resolve_font(UI_FONT_CANDIDATES)
 
+    # Assemble the token set: fonts, base colours, solved surfaces, code
+    # colours and transcript sizes.
     return UiTokens(
         is_dark=is_dark,
         ui_font=resolve_font(UI_FONT_CANDIDATES),
@@ -410,6 +456,8 @@ def notice_accent(tokens, level):
     the notice sits on. Other levels, and a theme without the key, use the
     ordinary accent: an info notice is not an alarm.
     """
+    # Only alert levels look up their own colour; the result is then made
+    # readable on the assistant surface.
     color = tokens.theme_colors.get(f"{level}_label") if level in ALERT_LEVELS else None
     return readable_on(color or tokens.accent, tokens.assistant.mid)
 
@@ -422,9 +470,11 @@ def transcript_theme(tokens, overrides=None, role=None):
     code) is solved against that surface and not the assistant's: the same
     blue that reads on a grey bubble disappears on a blue one.
     """
+    # Start from the theme and pick the surface the content sits on.
     theme = dict(tokens.theme_colors)
     overrides = overrides or {}
     surface = tokens.user if role == ROLE_USER else tokens.assistant
+    # The code card always recedes from the assistant bubble.
     card = solve_surface(tokens.assistant.mid, tokens.is_dark, target=1.35, lighter=False)
     # Inline code is accent text on an accent-tinted chip, so its text is
     # measured against the chip as it shows over the bubble.
@@ -435,6 +485,7 @@ def transcript_theme(tokens, overrides=None, role=None):
         "inline_code_text": readable_on(tokens.accent, composite(chip, surface.mid)),
         "link_color": readable_on(tokens.accent, surface.mid),
     }
+    # Derived colours fill in only what the caller did not override.
     theme.update({key: value for key, value in derived.items() if key not in overrides})
     # The language label and unhighlighted code sit on the code card, which
     # is derived above. The preset's own colours for them were written for

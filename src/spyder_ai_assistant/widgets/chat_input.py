@@ -33,6 +33,13 @@ class ChatInput(QPlainTextEdit):
     focus_lost = Signal()
 
     def __init__(self, parent=None):
+        """Create the input with its placeholder, size bounds and auto-resize.
+
+        Parameters
+        ----------
+        parent : QWidget, optional
+            The Qt parent.
+        """
         super().__init__(parent)
         # Consulted before this widget's own key handling; see
         # set_key_interceptor. None until something installs one, so the input
@@ -41,6 +48,7 @@ class ChatInput(QPlainTextEdit):
         self.setPlaceholderText(
             "Ask about your code…"
         )
+        # Name the input for screen readers, and show the send keys on hover.
         self.setAccessibleName("Message to AI assistant")
         self.setToolTip("Enter to send · Shift+Enter for a new line")
         self.setMaximumHeight(_MAX_HEIGHT)

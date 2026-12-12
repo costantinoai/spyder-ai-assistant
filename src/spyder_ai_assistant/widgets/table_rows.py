@@ -24,6 +24,7 @@ def select_row_by_data(table, value):
     bool
         True when a row was selected.
     """
+    # Scan the rows top to bottom; the first match is selected.
     for row in range(table.rowCount()):
         item = table.item(row, 0)
         if item is not None and item.data(Qt.UserRole) == value:
@@ -47,6 +48,8 @@ def current_record(table, records):
     object or None
         ``records[current row]``, or None when no valid row is current.
     """
+    # -1 means no current row; a row past the list means the table and the
+    # list are out of step, so neither has a record.
     row = table.currentRow()
     if row < 0 or row >= len(records):
         return None

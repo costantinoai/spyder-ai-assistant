@@ -41,6 +41,7 @@ class AIChatCompletionStatus(StatusBarWidget):
             value: Status string (e.g., "AI: model-name") or dict with
                    'short' (display text) and 'long' (tooltip) keys.
         """
+        # A dict carries its own tooltip; a plain string keeps the old one.
         if isinstance(value, dict):
             self.setToolTip(value.get("long", self.get_tooltip()))
             value = value.get("short", "")

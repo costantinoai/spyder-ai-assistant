@@ -1,4 +1,11 @@
-"""Helpers for named chat-provider profiles."""
+"""Named chat-provider profiles: records, ids and endpoint checks.
+
+A profile is one endpoint the person set up in the preferences (a label, an
+endpoint kind, a base URL and an API key). Profiles are stored as JSON in
+the Spyder config; this module builds, normalizes and serializes them, maps
+a profile to the provider id the chat worker dispatches on, and turns a
+malformed URL or a missing key into a short hint for the settings page.
+"""
 
 from __future__ import annotations
 
@@ -7,10 +14,12 @@ import uuid
 from urllib.parse import urlsplit
 
 
+# Provider kinds: the local Ollama server and any OpenAI-compatible endpoint.
 PROVIDER_KIND_OLLAMA = "ollama"
 PROVIDER_KIND_OPENAI_COMPATIBLE = "openai_compatible"
 # Claude Code and Codex: answer-only agents run through their own command.
 PROVIDER_KIND_CLI = "cli"
+# Label of a compatible profile the person did not name.
 DEFAULT_COMPATIBLE_PROFILE_LABEL = "Compatible endpoint"
 
 
@@ -23,11 +32,34 @@ def make_provider_profile(
     api_key="",
     enabled=True,
 ):
-    """Return one normalized provider-profile record."""
+    """Return one normalized provider-profile record.
+
+    Parameters
+    ----------
+    profile_id : str, optional
+        Stable id of the profile; a new random id is made when missing.
+    label : str
+        Name shown in the UI; a default is derived from the kind when empty.
+    provider_kind : str
+        One of the ``PROVIDER_KIND_*`` values.
+    base_url : str
+        Endpoint root or ``/v1`` URL.
+    api_key : str
+        API key, kept as typed (only converted to text).
+    enabled : bool
+        Whether the profile takes part in discovery.
+
+    Returns
+    -------
+    dict
+        The profile with every field present and stripped of spaces.
+    """
+    # An empty kind means an OpenAI-compatible endpoint.
     provider_kind = (
         str(provider_kind or PROVIDER_KIND_OPENAI_COMPATIBLE).strip()
         or PROVIDER_KIND_OPENAI_COMPATIBLE
     )
+    # Give an unnamed profile a readable label from its kind.
     normalized_label = str(label or "").strip()
     if not normalized_label:
         if provider_kind == PROVIDER_KIND_OPENAI_COMPATIBLE:
@@ -45,7 +77,24 @@ def make_provider_profile(
 
 
 def normalize_provider_profiles(raw_profiles, legacy_base_url="", legacy_api_key=""):
-    """Return normalized provider profiles from config-backed raw data."""
+    """Return normalized provider profiles from config-backed raw data.
+
+    Parameters
+    ----------
+    raw_profiles : str or list
+        The stored profiles: JSON text or an already decoded list.
+    legacy_base_url : str
+        A single compatible endpoint from the older one-endpoint setting;
+        it becomes a profile when no profile points at it yet.
+    legacy_api_key : str
+        API key of that endpoint.
+
+    Returns
+    -------
+    list of dict
+        Normalized profiles with unique ids.
+    """
+    # Decode stored JSON; unreadable or wrongly shaped data means no profiles.
     if isinstance(raw_profiles, str):
         try:
             raw_profiles = json.loads(raw_profiles or "[]")
@@ -57,6 +106,7 @@ def normalize_provider_profiles(raw_profiles, legacy_base_url="", legacy_api_key
     profiles = []
     seen = set()
     for raw_profile in raw_profiles:
+        # Skip entries that are not records.
         if not isinstance(raw_profile, dict):
             continue
         profile = make_provider_profile(
@@ -70,11 +120,14 @@ def normalize_provider_profiles(raw_profiles, legacy_base_url="", legacy_api_key
             api_key=raw_profile.get("api_key", ""),
             enabled=raw_profile.get("enabled", True),
         )
+        # Ids must be unique because the worker dispatches on them: a
+        # repeated id gets a fresh one.
         if profile["profile_id"] in seen:
             profile["profile_id"] = _new_profile_id()
         seen.add(profile["profile_id"])
         profiles.append(profile)
 
+    # Turn the single-endpoint setting into a profile unless one exists.
     legacy_base_url = str(legacy_base_url or "").strip()
     if legacy_base_url and not _legacy_profile_exists(profiles, legacy_base_url):
         profiles.append(
@@ -92,21 +145,62 @@ def normalize_provider_profiles(raw_profiles, legacy_base_url="", legacy_api_key
 
 
 def serialize_provider_profiles(profiles):
-    """Serialize provider profiles for Spyder config persistence."""
+    """Serialize provider profiles for Spyder config persistence.
+
+    Parameters
+    ----------
+    profiles : list of dict
+        Normalized profiles.
+
+    Returns
+    -------
+    str
+        Indented JSON with sorted keys, so the stored text is stable.
+    """
     return json.dumps(list(profiles or []), indent=2, sort_keys=True)
 
 
 def build_profile_provider_id(provider_kind, profile_id=""):
-    """Return the concrete provider id used for worker dispatch."""
+    """Return the concrete provider id used for worker dispatch.
+
+    Parameters
+    ----------
+    provider_kind : str
+        One of the ``PROVIDER_KIND_*`` values.
+    profile_id : str
+        The profile id, used only for compatible endpoints.
+
+    Returns
+    -------
+    str
+        ``"<kind>:<profile id>"`` for a compatible profile, else the kind
+        (Ollama when no kind is given).
+    """
     provider_kind = str(provider_kind or "").strip()
     profile_id = str(profile_id or "").strip()
+    # Several compatible endpoints can exist, so their id carries the profile.
     if provider_kind == PROVIDER_KIND_OPENAI_COMPATIBLE and profile_id:
         return f"{provider_kind}:{profile_id}"
     return provider_kind or PROVIDER_KIND_OLLAMA
 
 
 def resolve_preferred_profile(profiles, profile_id=""):
-    """Return the preferred enabled compatible profile, if any."""
+    """Return the preferred enabled compatible profile, if any.
+
+    Parameters
+    ----------
+    profiles : list of dict
+        Normalized profiles.
+    profile_id : str
+        Id of the profile the person chose, if any.
+
+    Returns
+    -------
+    dict
+        The chosen profile when it is enabled and has a URL, else the first
+        usable profile, else an empty dict.
+    """
+    # Only enabled profiles with an endpoint can be used.
     normalized_profile_id = str(profile_id or "").strip()
     enabled_profiles = [
         profile for profile in profiles
@@ -114,6 +208,7 @@ def resolve_preferred_profile(profiles, profile_id=""):
     ]
     if not enabled_profiles:
         return {}
+    # Prefer the chosen profile; fall back to the first usable one.
     if normalized_profile_id:
         for profile in enabled_profiles:
             if profile.get("profile_id") == normalized_profile_id:
@@ -122,7 +217,20 @@ def resolve_preferred_profile(profiles, profile_id=""):
 
 
 def _legacy_profile_exists(profiles, base_url):
-    """Return True when a profile already points at the legacy endpoint."""
+    """Return True when a profile already points at the legacy endpoint.
+
+    Parameters
+    ----------
+    profiles : list of dict
+        Normalized profiles.
+    base_url : str
+        The stripped single-endpoint URL.
+
+    Returns
+    -------
+    bool
+        Whether any profile has exactly that base URL.
+    """
     for profile in profiles:
         if str(profile.get("base_url", "")).strip() == base_url:
             return True
@@ -130,7 +238,13 @@ def _legacy_profile_exists(profiles, base_url):
 
 
 def _new_profile_id():
-    """Return a short random profile id."""
+    """Return a short random profile id.
+
+    Returns
+    -------
+    str
+        Ten hexadecimal characters, enough to keep ids unique per person.
+    """
     return uuid.uuid4().hex[:10]
 
 
@@ -140,7 +254,19 @@ CHAT_COMPLETIONS_PATH = "/chat/completions"
 
 
 def compatible_api_url(base_url):
-    """Accept either an endpoint root or an explicit compatible /v1 URL."""
+    """Accept either an endpoint root or an explicit compatible /v1 URL.
+
+    Parameters
+    ----------
+    base_url : str
+        The URL as typed.
+
+    Returns
+    -------
+    str
+        The URL ending in ``/v1``, without a trailing slash.
+    """
+    # Append ``/v1`` only when the person did not type it.
     url = str(base_url or '').strip().rstrip('/')
     return url if url.endswith('/v1') else f'{url}/v1'
 
@@ -155,6 +281,16 @@ def base_url_host(base_url):
 
     Credentials, port and IPv6 brackets are stripped so the result can be
     compared against a plain host list.
+
+    Parameters
+    ----------
+    base_url : str
+        The URL as typed.
+
+    Returns
+    -------
+    str
+        The host name, or "" for a URL that does not parse.
     """
     try:
         return urlsplit(str(base_url or "").strip()).hostname or ""
@@ -163,12 +299,30 @@ def base_url_host(base_url):
 
 
 def describe_http_url_problem(base_url, example="https://api.example.com/v1"):
-    """Validate the URL components used by both endpoint settings pages."""
+    """Validate the URL components used by both endpoint settings pages.
+
+    Parameters
+    ----------
+    base_url : str
+        The URL as typed.
+    example : str
+        A valid URL quoted in the hint.
+
+    Returns
+    -------
+    str
+        A short hint naming the first problem, or "" when the URL is usable
+        or empty.
+    """
+    # An empty field is not an error here.
     text = str(base_url or "").strip()
     if not text:
         return ""
+    # Spaces are never valid in a URL and are easy to paste by accident.
     if any(character.isspace() for character in text):
         return "Remove spaces and line breaks from the URL"
+    # Scheme, host and port, in that order; ``parsed.port`` raises
+    # ValueError for a port that is not a number or is out of range.
     try:
         parsed = urlsplit(text)
         if parsed.scheme.lower() not in {"http", "https"}:
@@ -180,6 +334,8 @@ def describe_http_url_problem(base_url, example="https://api.example.com/v1"):
             return "Use a port between 1 and 65535"
     except ValueError:
         return "Check the host, IPv6 brackets, and port (1 to 65535)"
+    # The request path is built by the client, so extra URL parts would
+    # end up in every request.
     if parsed.query or parsed.fragment:
         return "Remove the query or fragment; enter only the endpoint URL"
     return ""
@@ -191,11 +347,22 @@ def describe_base_url_problem(base_url):
     Empty is not a problem: a profile with no endpoint is simply unused,
     and ``resolve_preferred_profile`` skips it. Anything else has to be a
     URL the compatible client can actually reach, because a malformed one
-    previously produced an empty model list and no explanation.
+    would otherwise give an empty model list and no explanation.
+
+    Parameters
+    ----------
+    base_url : str
+        The URL as typed.
+
+    Returns
+    -------
+    str
+        A short hint, or "" when the URL is usable or empty.
     """
     text = str(base_url or "").strip()
     if not text:
         return ""
+    # General URL problems first, then a full request path typed by mistake.
     problem = describe_http_url_problem(text)
     if problem:
         return problem
@@ -212,10 +379,24 @@ def describe_api_key_problem(base_url, api_key):
 
     Local endpoints (llama.cpp, vLLM, LM Studio and friends) usually serve
     without authentication, so only remote hosts are flagged.
+
+    Parameters
+    ----------
+    base_url : str
+        The URL as typed.
+    api_key : str
+        The API key as typed.
+
+    Returns
+    -------
+    str
+        A note for a remote endpoint without a key, else "".
     """
+    # Nothing to flag without a URL, or when a key is set.
     text = str(base_url or "").strip()
     if not text or str(api_key or "").strip():
         return ""
+    # Local servers usually need no key.
     host = base_url_host(text)
     if not host or host.lower() in _LOCAL_HOSTS:
         return ""

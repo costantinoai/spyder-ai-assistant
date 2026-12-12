@@ -76,11 +76,26 @@ class ColorSwatchButton(QToolButton):
     color_changed = Signal(str, str)  # (color_key, hex_color)
 
     def __init__(self, color_key, label, initial_color="#000000", parent=None):
+        """Create the swatch for one theme colour.
+
+        Parameters
+        ----------
+        color_key : str
+            The theme key this swatch edits, sent with ``color_changed``.
+        label : str
+            Human-readable colour name for the tooltip and picker title.
+        initial_color : str
+            Hex colour shown until ``set_color`` is called.
+        parent : QWidget, optional
+            The Qt parent.
+        """
         super().__init__(parent)
+        # The swatch starts as a plain preset colour, not an override.
         self._color_key = color_key
         self._label = label
         self._color = initial_color
         self._is_overridden = False
+        # A fixed square keeps the swatch grid aligned.
         self.setFixedSize(28, 28)
         self.setToolTip(f"{label}: click to change")
         self._update_icon()
@@ -88,6 +103,7 @@ class ColorSwatchButton(QToolButton):
 
     def _update_icon(self):
         """Redraw the swatch icon with the current color."""
+        # A solid square of the colour, slightly smaller than the button.
         pixmap = QPixmap(24, 24)
         pixmap.fill(QColor(self._color))
         self.setIcon(QIcon(pixmap))
@@ -110,6 +126,7 @@ class ColorSwatchButton(QToolButton):
         """Open a color dialog and emit the chosen color."""
         current = QColor(self._color)
         chosen = QColorDialog.getColor(current, self, f"Choose {self._label}")
+        # A cancelled picker returns an invalid colour: nothing changes.
         if chosen.isValid():
             hex_color = chosen.name()
             self._color = hex_color
@@ -120,10 +137,12 @@ class ColorSwatchButton(QToolButton):
 
     @property
     def color_key(self):
+        """The theme key this swatch edits."""
         return self._color_key
 
     @property
     def is_overridden(self):
+        """Whether the shown colour is a user override of the preset."""
         return self._is_overridden
 
 
@@ -142,18 +161,37 @@ class AssistantSettingsDialog(QDialog):
         mcp_client_launcher=None,
         parent=None,
     ):
+        """Build the four settings tabs and fill them from ``settings``.
+
+        Parameters
+        ----------
+        models : list of dict, optional
+            Discovered model payloads for the chat and completion lists.
+        settings : mapping, optional
+            Saved assistant settings; normalized before use.
+        mcp_status : dict, optional
+            Snapshot of the embedded MCP server (enabled, running, error,
+            endpoint URL).
+        mcp_client_launcher : callable, optional
+            ``launcher(client_id, endpoint_url)`` that opens an MCP client.
+        parent : QWidget, optional
+            The Qt parent.
+        """
         super().__init__(parent)
         self.setWindowTitle("Assistant Settings")
         # Tall enough that the common tabs need no scrolling; the scroll
         # areas below only take over on dense tabs or small screens.
         self.resize(820, 900)
 
+        # Copies, so later edits in the dialog never reach the caller's data;
+        # the settings are normalized once so every value is valid below.
         self._models = [dict(model) for model in (models or []) if isinstance(model, dict)]
         self._settings = AssistantSettings.from_mapping(settings).to_conf_dict()
         self._mcp_status = dict(mcp_status or {})
         self._mcp_client_launcher = mcp_client_launcher
         self._completion_model_payloads = []
 
+        # One column: a short intro, the tabs, then Save and Cancel.
         layout = QVBoxLayout(self)
 
         intro = QLabel(
@@ -178,6 +216,7 @@ class AssistantSettingsDialog(QDialog):
         )
         tabs.addTab(self._as_scrollable(self._build_advanced_tab()), "Advanced")
 
+        # Save accepts the dialog; the caller reads selected_settings().
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.Cancel | QDialogButtonBox.Save,
             parent=self,
@@ -186,6 +225,8 @@ class AssistantSettingsDialog(QDialog):
         self.button_box.rejected.connect(self.reject)
         layout.addWidget(self.button_box)
 
+        # Fill the widgets, then keep the MCP preview live as host and port
+        # are edited; loading refreshes the preview once at its end.
         self._populate_model_combos()
         self._load_settings()
         self.mcp_host_edit.textChanged.connect(self._refresh_mcp_preview)
@@ -200,6 +241,7 @@ class AssistantSettingsDialog(QDialog):
         JSON box and the MCP status note lost a line. Scrolling keeps the
         dialog at its intended 760x720 and lets a page exceed the window.
         """
+        # The page resizes with the area, so it scrolls only when too tall.
         area = QScrollArea(self)
         area.setWidget(page)
         area.setWidgetResizable(True)
@@ -327,6 +369,7 @@ class AssistantSettingsDialog(QDialog):
         )
         provider_note.setWordWrap(True)
         provider_layout.addWidget(provider_note)
+        # Local discovery: probe common ports, plus any URLs listed below.
         self.discover_local_checkbox = QCheckBox(
             "Find model servers running on this computer", provider_group
         )
@@ -342,6 +385,7 @@ class AssistantSettingsDialog(QDialog):
         )
         self.discovery_urls_edit.setMaximumHeight(60)
         provider_layout.addWidget(self.discovery_urls_edit)
+        # Command-line agents as chat models, off unless the user opts in.
         self.cli_agents_checkbox = QCheckBox(
             "Offer Claude Code and Codex in the model list", provider_group
         )
@@ -352,6 +396,8 @@ class AssistantSettingsDialog(QDialog):
             "and reviews. Each answer uses your Claude or Codex plan."
         )
         provider_layout.addWidget(self.cli_agents_checkbox)
+        # Both buttons are handled by the chat pane through the dialog's
+        # signals, since the pane owns the worker and the profiles.
         provider_button_row = QHBoxLayout()
         self.refresh_models_btn = QPushButton("Refresh Models", provider_group)
         self.refresh_models_btn.clicked.connect(self.refresh_models_requested.emit)
@@ -371,6 +417,8 @@ class AssistantSettingsDialog(QDialog):
         """
         chat_group = QGroupBox("Chat defaults (all tabs)", parent)
         chat_form = QFormLayout(chat_group)
+        # Ranges come from the shared settings bounds, so the dialog can
+        # never offer a value the settings would clamp.
         self.chat_temperature_spin = QDoubleSpinBox(chat_group)
         self.chat_temperature_spin.setDecimals(1)
         self.chat_temperature_spin.setRange(*ASSISTANT_OPTION_RANGES["chat_temperature"])
@@ -386,6 +434,7 @@ class AssistantSettingsDialog(QDialog):
         """Return the Completion defaults group: ghost-text generation."""
         completion_group = QGroupBox("Completion defaults", parent)
         completion_form = QFormLayout(completion_group)
+        # The master switch, then the generation values and the typing delay.
         self.completions_enabled_checkbox = QCheckBox(
             "Enable AI ghost-text completions",
             completion_group,
@@ -414,6 +463,7 @@ class AssistantSettingsDialog(QDialog):
         """Return the Keyboard shortcuts group for completion commands."""
         shortcuts_group = QGroupBox("Keyboard shortcuts", parent)
         shortcuts_form = QFormLayout(shortcuts_group)
+        # One text field per shortcut, in Qt's key sequence notation.
         self.completion_shortcut_edit = QLineEdit(shortcuts_group)
         self.accept_word_shortcut_edit = QLineEdit(shortcuts_group)
         self.accept_line_shortcut_edit = QLineEdit(shortcuts_group)
@@ -449,6 +499,7 @@ class AssistantSettingsDialog(QDialog):
         theme_layout = QVBoxLayout(theme_group)
         theme_form = QFormLayout()
         self.theme_preset_combo = QComboBox(theme_group)
+        # Each preset is listed by its capitalized name, keyed by its id.
         for name in get_preset_names():
             self.theme_preset_combo.addItem(name.capitalize(), name)
         self.theme_preset_combo.currentIndexChanged.connect(
@@ -479,7 +530,7 @@ class AssistantSettingsDialog(QDialog):
             self._color_swatches[color_key] = swatch
         theme_layout.addLayout(color_grid)
 
-        # Reset overrides button
+        # Reset overrides button, kept to the left of the row
         reset_row = QHBoxLayout()
         self.reset_colors_btn = QPushButton("Reset all color overrides", theme_group)
         self.reset_colors_btn.clicked.connect(self._reset_all_color_overrides)
@@ -493,6 +544,7 @@ class AssistantSettingsDialog(QDialog):
         # Chat font settings
         chat_font_group = QGroupBox("Chat font", parent)
         chat_font_form = QFormLayout(chat_font_group)
+        # Any installed font; size and line height within the shared bounds.
         self.chat_font_combo = QFontComboBox(chat_font_group)
         self.chat_font_size_spin = QSpinBox(chat_font_group)
         self.chat_font_size_spin.setRange(*ASSISTANT_OPTION_RANGES["chat_font_size"])
@@ -513,6 +565,7 @@ class AssistantSettingsDialog(QDialog):
         # Code block font settings
         code_font_group = QGroupBox("Code blocks", parent)
         code_font_form = QFormLayout(code_font_group)
+        # The code font, and one Pygments style for each interface theme.
         self.code_font_combo = QFontComboBox(code_font_group)
         self.code_font_size_spin = QSpinBox(code_font_group)
         self.code_font_size_spin.setRange(*ASSISTANT_OPTION_RANGES["code_font_size"])
@@ -531,6 +584,7 @@ class AssistantSettingsDialog(QDialog):
         # Message bubble geometry
         bubble_group = QGroupBox("Message bubbles", parent)
         bubble_form = QFormLayout(bubble_group)
+        # Three pixel values: inner padding, corner radius, gap between bubbles.
         self.bubble_padding_spin = QSpinBox(bubble_group)
         self.bubble_padding_spin.setRange(*ASSISTANT_OPTION_RANGES["bubble_padding"])
         self.bubble_padding_spin.setSuffix(" px")
@@ -551,6 +605,7 @@ class AssistantSettingsDialog(QDialog):
         """Return the Ghost text timing group: the two suggestion delays."""
         ghost_group = QGroupBox("Ghost text timing", parent)
         ghost_form = QFormLayout(ghost_group)
+        # The two delays, in milliseconds.
         self.idle_delay_spin = QSpinBox(ghost_group)
         self.idle_delay_spin.setRange(
             *ASSISTANT_OPTION_RANGES["idle_completion_delay_ms"]
@@ -563,6 +618,7 @@ class AssistantSettingsDialog(QDialog):
         )
         self.post_accept_delay_spin.setSingleStep(25)
         self.post_accept_delay_spin.setSuffix(" ms")
+        # Manual-only mode greys out the delays, which then have no effect.
         self.manual_only_checkbox = QCheckBox(
             "Only suggest when I ask (Ctrl+Shift+Space)", ghost_group
         )
@@ -606,6 +662,7 @@ class AssistantSettingsDialog(QDialog):
         popup_group = QGroupBox("Spyder's automatic completion popup", parent)
         popup_layout = QVBoxLayout(popup_group)
         self.native_popup_policy_combo = QComboBox(popup_group)
+        # One entry per policy, shown by its label and keyed by its id.
         for policy in NATIVE_POPUP_POLICIES:
             self.native_popup_policy_combo.addItem(
                 NATIVE_POPUP_POLICY_LABELS[policy], policy
@@ -623,6 +680,7 @@ class AssistantSettingsDialog(QDialog):
         """Return the Project access group: opt-in read-only file access."""
         access_group = QGroupBox("Project access", parent)
         access_form = QFormLayout(access_group)
+        # Read access first: the edit switch below depends on it.
         self.project_tools_checkbox = QCheckBox(
             "Let the assistant read project files and git history on request",
             access_group,
@@ -726,6 +784,7 @@ class AssistantSettingsDialog(QDialog):
         """Return the Embedded MCP server group: host, port, and status."""
         mcp_server_group = QGroupBox("Embedded MCP server", parent)
         mcp_server_form = QFormLayout(mcp_server_group)
+        # Whether the server starts with Spyder, and where it listens.
         self.mcp_enabled_checkbox = QCheckBox(
             "Start the local Spyder MCP server automatically",
             mcp_server_group,
@@ -741,6 +800,7 @@ class AssistantSettingsDialog(QDialog):
         self.mcp_port_spin = QSpinBox(mcp_server_group)
         self.mcp_port_spin.setRange(*ASSISTANT_OPTION_RANGES["mcp_port"])
         self.mcp_port_spin.setValue(DEFAULT_MCP_PORT)
+        # The URL clients connect to, derived from host and port.
         self.mcp_endpoint_edit = QLineEdit(mcp_server_group)
         self.mcp_endpoint_edit.setReadOnly(True)
         self.mcp_status_label = QLabel(mcp_server_group)
@@ -756,6 +816,7 @@ class AssistantSettingsDialog(QDialog):
         self.mcp_restart_warning_label = QLabel(mcp_server_group)
         self.mcp_restart_warning_label.setWordWrap(True)
         self.mcp_restart_warning_label.setVisible(False)
+        # Each note row sits right under the field it explains.
         mcp_server_form.addRow(self.mcp_enabled_checkbox)
         mcp_server_form.addRow("Listen host", self.mcp_host_edit)
         mcp_server_form.addRow("", self.mcp_host_note_label)
@@ -777,38 +838,72 @@ class AssistantSettingsDialog(QDialog):
         clients_note.setWordWrap(True)
         clients_layout.addWidget(clients_note)
 
-        claude_row = QHBoxLayout()
-        self.claude_command_edit = QLineEdit(clients_group)
-        self.claude_command_edit.setReadOnly(True)
-        self.copy_claude_btn = QPushButton("Copy Claude", clients_group)
-        self.copy_claude_btn.clicked.connect(
-            lambda: self._copy_text(self.claude_command_edit.text())
-        )
-        self.launch_claude_btn = QPushButton("Launch Claude", clients_group)
-        self.launch_claude_btn.clicked.connect(
-            lambda: self._launch_client(MCP_CLIENT_CLAUDE)
-        )
-        claude_row.addWidget(self.claude_command_edit, stretch=1)
-        claude_row.addWidget(self.copy_claude_btn)
-        claude_row.addWidget(self.launch_claude_btn)
+        # Claude Code and Codex are each one command line: a read-only field
+        # with Copy and Launch buttons beside it.
+        (
+            claude_row,
+            self.claude_command_edit,
+            self.copy_claude_btn,
+            self.launch_claude_btn,
+        ) = self._build_client_command_row(clients_group, "Claude", MCP_CLIENT_CLAUDE)
         clients_layout.addLayout(claude_row)
 
-        codex_row = QHBoxLayout()
-        self.codex_command_edit = QLineEdit(clients_group)
-        self.codex_command_edit.setReadOnly(True)
-        self.copy_codex_btn = QPushButton("Copy Codex", clients_group)
-        self.copy_codex_btn.clicked.connect(
-            lambda: self._copy_text(self.codex_command_edit.text())
-        )
-        self.launch_codex_btn = QPushButton("Launch Codex", clients_group)
-        self.launch_codex_btn.clicked.connect(
-            lambda: self._launch_client(MCP_CLIENT_CODEX)
-        )
-        codex_row.addWidget(self.codex_command_edit, stretch=1)
-        codex_row.addWidget(self.copy_codex_btn)
-        codex_row.addWidget(self.launch_codex_btn)
+        (
+            codex_row,
+            self.codex_command_edit,
+            self.copy_codex_btn,
+            self.launch_codex_btn,
+        ) = self._build_client_command_row(clients_group, "Codex", MCP_CLIENT_CODEX)
         clients_layout.addLayout(codex_row)
 
+        # OpenCode needs a JSON config block, so it gets its own box and a
+        # button row that also holds the feedback of every client action.
+        self._build_opencode_rows(clients_group, clients_layout)
+        return clients_group
+
+    def _build_client_command_row(self, clients_group, client_name, client_id):
+        """Build one client's command field with its Copy and Launch buttons.
+
+        Parameters
+        ----------
+        clients_group : QGroupBox
+            The Client setup group, parent of the new widgets.
+        client_name : str
+            Name shown on the buttons ("Claude", "Codex").
+        client_id : str
+            The client's MCP launch identifier.
+
+        Returns
+        -------
+        tuple
+            ``(row, command_edit, copy_button, launch_button)``.
+        """
+        row = QHBoxLayout()
+        # The command is generated from host and port, so it is read-only.
+        command_edit = QLineEdit(clients_group)
+        command_edit.setReadOnly(True)
+        # Copy reads the field when clicked, so it always copies the preview.
+        copy_button = QPushButton(f"Copy {client_name}", clients_group)
+        copy_button.clicked.connect(lambda: self._copy_text(command_edit.text()))
+        launch_button = QPushButton(f"Launch {client_name}", clients_group)
+        launch_button.clicked.connect(lambda: self._launch_client(client_id))
+        # The field takes the free width; the buttons keep their size.
+        row.addWidget(command_edit, stretch=1)
+        row.addWidget(copy_button)
+        row.addWidget(launch_button)
+        return row, command_edit, copy_button, launch_button
+
+    def _build_opencode_rows(self, clients_group, clients_layout):
+        """Add the OpenCode config box and the OpenCode button row.
+
+        Parameters
+        ----------
+        clients_group : QGroupBox
+            The Client setup group, parent of the new widgets.
+        clients_layout : QVBoxLayout
+            The group's layout, which receives the box and the row.
+        """
+        # The JSON config is shown unwrapped so its structure stays readable.
         self.opencode_config_edit = QPlainTextEdit(clients_group)
         self.opencode_config_edit.setReadOnly(True)
         self.opencode_config_edit.setLineWrapMode(QPlainTextEdit.NoWrap)
@@ -824,6 +919,7 @@ class AssistantSettingsDialog(QDialog):
         self.launch_opencode_btn.clicked.connect(
             lambda: self._launch_client(MCP_CLIENT_OPENCODE)
         )
+        # One feedback label reports the result of every Copy and Launch.
         self.mcp_action_feedback = QLabel(clients_group)
         self.mcp_action_feedback.setWordWrap(True)
         opencode_row.addWidget(self.copy_opencode_btn)
@@ -831,7 +927,6 @@ class AssistantSettingsDialog(QDialog):
         opencode_row.addWidget(self.mcp_action_feedback, stretch=1)
         opencode_row.addStretch()
         clients_layout.addLayout(opencode_row)
-        return clients_group
 
     def _build_system_prompt_group(self, parent):
         """Return the System prompt group: the standing chat instruction."""
@@ -845,6 +940,7 @@ class AssistantSettingsDialog(QDialog):
         """Return the Editor action prompts group: one prompt per action."""
         actions_group = QGroupBox("Editor action prompts", parent)
         actions_form = QFormLayout(actions_group)
+        # One editable prompt per editor context-menu action.
         self.prompt_explain_edit = QTextEdit(actions_group)
         self.prompt_fix_edit = QTextEdit(actions_group)
         self.prompt_docstring_edit = QTextEdit(actions_group)
@@ -879,6 +975,7 @@ class AssistantSettingsDialog(QDialog):
         # Resolve colors for both dark and light — show dark variant
         # since that's most common (swatches are just a preview).
         colors = get_theme_colors(preset_name, is_dark=True)
+        # An override wins over the preset colour and is marked as such.
         for key, swatch in self._color_swatches.items():
             if key in self._color_overrides:
                 swatch.set_color(self._color_overrides[key], is_override=True)
@@ -893,6 +990,7 @@ class AssistantSettingsDialog(QDialog):
         except ImportError:
             # Pygments not installed — offer sensible defaults only
             styles = ["default", "monokai", "emacs", "friendly", "native"]
+        # Both combos offer the same list; each keeps its own selection.
         for combo in (self.pygments_dark_combo, self.pygments_light_combo):
             combo.clear()
             for style in styles:
@@ -922,6 +1020,7 @@ class AssistantSettingsDialog(QDialog):
 
     def _refresh_mcp_preview(self):
         """Refresh the endpoint URL and copy-ready client setup snippets."""
+        # One call builds the URL and all client snippets, so they agree.
         snippets = build_client_setup_snippets(
             host=self._current_mcp_host(),
             port=self._current_mcp_port(),
@@ -947,6 +1046,7 @@ class AssistantSettingsDialog(QDialog):
     def _refresh_mcp_host_note(self, *_args):
         """Flag a listen host that is a URL or carries a port."""
         text = self.mcp_host_edit.text().strip()
+        # Empty falls back to the default host on save: no warning.
         if not text:
             problem = ""
         elif "//" in text or text.startswith(("http:", "https:")):
@@ -966,6 +1066,7 @@ class AssistantSettingsDialog(QDialog):
         drops any connected client. The warning appears only once the edited
         endpoint actually differs from the one the server is serving.
         """
+        # A server that is not running has no URL, so nothing would move.
         running_url = str((self._mcp_status or {}).get("endpoint_url", "") or "")
         moves_server = bool(running_url) and previewed_url != running_url
         self.mcp_restart_warning_label.setText(
@@ -978,6 +1079,8 @@ class AssistantSettingsDialog(QDialog):
 
     def _refresh_mcp_status_label(self):
         """Update the MCP status label for the currently saved server."""
+        # Read the snapshot; without a URL, show the one the saved settings
+        # would serve.
         status = dict(self._mcp_status or {})
         enabled = bool(status.get("enabled", True))
         running = bool(status.get("running", False))
@@ -992,6 +1095,7 @@ class AssistantSettingsDialog(QDialog):
             ) or ""
         )
 
+        # One sentence, by priority: disabled, running, failed, or waiting.
         if not enabled:
             text = "Disabled. The embedded Spyder MCP server will not start."
         elif running:
@@ -1005,6 +1109,8 @@ class AssistantSettingsDialog(QDialog):
 
     def _can_launch_client(self):
         """Return whether the launch buttons match the running saved server."""
+        # Compare what the dialog shows with what the server is serving:
+        # a client launched now must reach the server that runs.
         status = dict(self._mcp_status or {})
         preview_url = self.mcp_endpoint_edit.text().strip()
         saved_url = str(status.get("endpoint_url", "") or "").strip()
@@ -1041,6 +1147,7 @@ class AssistantSettingsDialog(QDialog):
 
     def _launch_client(self, client_id):
         """Launch one supported MCP-aware client through the plugin callback."""
+        # Refuse with the reason when the preview and the server disagree.
         allowed, message = self._can_launch_client()
         if not allowed:
             self._set_mcp_action_feedback(message)
@@ -1053,6 +1160,7 @@ class AssistantSettingsDialog(QDialog):
             )
             return False
 
+        # A launch failure is shown in the dialog rather than raised.
         client_label = get_mcp_client_label(client_id)
         try:
             result = launcher(client_id, self.mcp_endpoint_edit.text().strip())
@@ -1069,6 +1177,7 @@ class AssistantSettingsDialog(QDialog):
 
     def replace_models(self, models):
         """Replace discovered models and rebuild both dropdowns."""
+        # Remember the current choices so the rebuilt lists keep them.
         current_chat = self.chat_model_combo.currentData() or {}
         current_completion = self.completion_model_combo.currentData() or {}
         self._models = [dict(model) for model in (models or []) if isinstance(model, dict)]
@@ -1096,20 +1205,60 @@ class AssistantSettingsDialog(QDialog):
         """
         settings = self._settings
 
+        # Fill the widgets tab by tab: endpoints and switches, then the
+        # shortcuts and prompts, then the look of the transcript.
+        self._load_general_settings(settings)
+        self._load_shortcut_and_prompt_settings(settings)
+        self._load_appearance_settings(settings)
+
+        # Behavior settings
+        self.idle_delay_spin.setValue(settings["idle_completion_delay_ms"])
+        self.post_accept_delay_spin.setValue(
+            settings["post_accept_completion_delay_ms"]
+        )
+        self._select_native_popup_policy(settings["native_popup_policy"])
+
+        # Stored values are already valid, so these start clear; they react to
+        # what the user types next.
+        self._refresh_ollama_host_note()
+        self._refresh_mcp_host_note()
+
+        # Select the configured models, then show the MCP endpoint preview
+        # and the running server's status.
+        self._select_chat_model()
+        self._refresh_completion_model_options()
+        self._refresh_mcp_preview()
+        self._refresh_mcp_status_label()
+
+    def _load_general_settings(self, settings):
+        """Load endpoints, chat and completion defaults, access and skills.
+
+        Parameters
+        ----------
+        settings : dict
+            The normalized settings from ``AssistantSettings``.
+        """
+        # Endpoints and the embedded MCP server.
         self.ollama_host_edit.setText(settings["ollama_host"])
         self.mcp_enabled_checkbox.setChecked(settings["mcp_enabled"])
         self.mcp_host_edit.setText(settings["mcp_host"])
         self.mcp_port_spin.setValue(settings["mcp_port"])
+        # Chat defaults; the temperature is stored as tenths.
         self.chat_temperature_spin.setValue(
             decode_chat_temperature_conf(settings["chat_temperature"])
         )
         self.chat_max_tokens_spin.setValue(settings["max_tokens"])
+        # Ghost text on or off, and whether it only comes on request; the
+        # delays are greyed out right away to match.
         self.completions_enabled_checkbox.setChecked(settings["completions_enabled"])
         self.manual_only_checkbox.setChecked(settings["completion_manual_only"])
         self._refresh_ghost_timing_enabled()
+        # Project access; edits are only possible with read access on.
         self.project_tools_checkbox.setChecked(settings["project_tools_enabled"])
         self.project_edits_checkbox.setChecked(settings["project_edits_enabled"])
         self.project_edits_checkbox.setEnabled(settings["project_tools_enabled"])
+        # Skills, model discovery and the skill caps; the skill options
+        # are greyed out when skills are off.
         self.skills_enabled_checkbox.setChecked(settings["skills_enabled"])
         self.skill_extra_dirs_edit.setPlainText(settings["skill_extra_dirs"])
         self.discover_local_checkbox.setChecked(settings["discover_local_servers"])
@@ -1118,9 +1267,20 @@ class AssistantSettingsDialog(QDialog):
         self.skill_max_body_spin.setValue(settings["skill_max_body_chars"])
         self.skill_scripts_checkbox.setChecked(settings["skill_scripts_enabled"])
         self._refresh_skill_options_enabled()
+        # Completion generation defaults.
         self.completion_temperature_spin.setValue(settings["completion_temperature"])
         self.completion_max_tokens_spin.setValue(settings["completion_max_tokens"])
         self.debounce_spin.setValue(settings["debounce_ms"])
+
+    def _load_shortcut_and_prompt_settings(self, settings):
+        """Load the keyboard shortcuts, the system prompt and the action prompts.
+
+        Parameters
+        ----------
+        settings : dict
+            The normalized settings from ``AssistantSettings``.
+        """
+        # Keyboard shortcuts of the completion and editor commands.
         self.completion_shortcut_edit.setText(settings["completion_shortcut"])
         self.inline_prompt_shortcut_edit.setText(settings["inline_prompt_shortcut"])
         self.send_selection_shortcut_edit.setText(settings["send_selection_shortcut"])
@@ -1130,14 +1290,24 @@ class AssistantSettingsDialog(QDialog):
         self.accept_line_shortcut_edit.setText(
             settings["completion_accept_line_shortcut"]
         )
+        # The standing system prompt and one prompt per editor action.
         self.system_prompt_edit.setPlainText(settings["chat_system_prompt"])
         self.prompt_explain_edit.setPlainText(settings["prompt_explain"])
         self.prompt_fix_edit.setPlainText(settings["prompt_fix"])
         self.prompt_docstring_edit.setPlainText(settings["prompt_docstring"])
         self.prompt_ask_edit.setPlainText(settings["prompt_ask"])
 
+    def _load_appearance_settings(self, settings):
+        """Load the theme, fonts, syntax styles and bubble geometry.
+
+        Parameters
+        ----------
+        settings : dict
+            The normalized settings from ``AssistantSettings``.
+        """
         # Theme preset and color overrides
         preset_index = self.theme_preset_combo.findData(settings["theme_preset"])
+        # An unknown preset leaves the combo on its first entry.
         if preset_index >= 0:
             self.theme_preset_combo.setCurrentIndex(preset_index)
         self._color_overrides = parse_color_overrides(
@@ -1160,30 +1330,15 @@ class AssistantSettingsDialog(QDialog):
         )
         if light_index >= 0:
             self.pygments_light_combo.setCurrentIndex(light_index)
+        # Bubble geometry.
         self.bubble_padding_spin.setValue(settings["bubble_padding"])
         self.bubble_radius_spin.setValue(settings["bubble_border_radius"])
         self.bubble_spacing_spin.setValue(settings["bubble_spacing"])
 
-        # Behavior settings
-        self.idle_delay_spin.setValue(settings["idle_completion_delay_ms"])
-        self.post_accept_delay_spin.setValue(
-            settings["post_accept_completion_delay_ms"]
-        )
-        self._select_native_popup_policy(settings["native_popup_policy"])
-
-        # Stored values are already valid, so these start clear; they react to
-        # what the user types next.
-        self._refresh_ollama_host_note()
-        self._refresh_mcp_host_note()
-
-        self._select_chat_model()
-        self._refresh_completion_model_options()
-        self._refresh_mcp_preview()
-        self._refresh_mcp_status_label()
-
     def _select_native_popup_policy(self, policy):
         """Select ``policy`` in the popup combo (default when unknown)."""
         index = self.native_popup_policy_combo.findData(policy)
+        # An unknown stored policy falls back to the default one.
         if index < 0:
             index = self.native_popup_policy_combo.findData(DEFAULT_NATIVE_POPUP_POLICY)
         self.native_popup_policy_combo.setCurrentIndex(max(index, 0))
@@ -1207,6 +1362,8 @@ class AssistantSettingsDialog(QDialog):
         preferred_profile_id=None,
     ):
         """Select the configured chat model, or the first available entry."""
+        # An explicit preference (kept across a model refresh) wins over
+        # the saved setting.
         select_model(
             self.chat_model_combo,
             name=str(
@@ -1231,6 +1388,8 @@ class AssistantSettingsDialog(QDialog):
         chat_payload = self.chat_model_combo.currentData()
         allowed_key = provider_key(chat_payload or {})
 
+        # Only models of the chat model's provider; when that provider has
+        # none, every model is offered rather than an empty list.
         self._completion_model_payloads = [
             dict(payload)
             for payload in self._models
@@ -1249,6 +1408,7 @@ class AssistantSettingsDialog(QDialog):
             self._completion_model_payloads,
             show_provider=True,
         )
+        # Select silently: this is a restore, not a user choice.
         self.completion_model_combo.blockSignals(True)
         try:
             select_model(self.completion_model_combo, name=selected_name)
@@ -1256,11 +1416,41 @@ class AssistantSettingsDialog(QDialog):
             self.completion_model_combo.blockSignals(False)
 
     def selected_settings(self):
-        """Return the normalized settings chosen in the dialog."""
+        """Return the normalized settings chosen in the dialog.
+
+        Starts from the settings the dialog opened with, so keys the dialog
+        does not show are kept, then overwrites every key it does show and
+        normalizes the result once more.
+
+        Returns
+        -------
+        dict
+            The settings as ``AssistantSettings.to_conf_dict`` stores them.
+        """
+        selected = dict(self._settings)
+        # Endpoints and the selected chat and completion models.
+        selected.update(self._selected_endpoint_and_model_values())
+        # Chat, completion, access, skill and discovery switches and values.
+        selected.update(self._selected_generation_and_access_values())
+        # Shortcuts, prompts, then the theme, fonts and the ghost-text timing.
+        selected.update(self._selected_shortcut_and_prompt_values())
+        selected.update(self._selected_appearance_and_timing_values())
+        return AssistantSettings.from_mapping(selected).to_conf_dict()
+
+    def _selected_endpoint_and_model_values(self):
+        """Return the endpoint and model settings shown in the dialog.
+
+        Returns
+        -------
+        dict
+            Ollama host, MCP server switch, host and port, and the chat and
+            completion model with the chat model's provider; a model left
+            unselected keeps its saved value.
+        """
+        # The combos hold one payload per model; an empty combo gives {}.
         chat_payload = self.chat_model_combo.currentData() or {}
         completion_payload = self.completion_model_combo.currentData() or {}
-        selected = dict(self._settings)
-        selected.update({
+        return {
             "ollama_host": self.ollama_host_edit.text().strip() or DEFAULT_OLLAMA_HOST,
             "mcp_enabled": bool(self.mcp_enabled_checkbox.isChecked()),
             "mcp_host": self._current_mcp_host(),
@@ -1280,6 +1470,19 @@ class AssistantSettingsDialog(QDialog):
                 "name",
                 self._settings.get("completion_model", ""),
             ),
+        }
+
+    def _selected_generation_and_access_values(self):
+        """Return the generation defaults, access switches and skill settings.
+
+        Returns
+        -------
+        dict
+            The chat temperature (stored as tenths) and token budget, the
+            completion switches and defaults, project access, skills and
+            model discovery.
+        """
+        return {
             "chat_temperature": int(round(self.chat_temperature_spin.value() * 10)),
             "max_tokens": int(self.chat_max_tokens_spin.value()),
             "completions_enabled": bool(self.completions_enabled_checkbox.isChecked()),
@@ -1296,6 +1499,18 @@ class AssistantSettingsDialog(QDialog):
             "completion_temperature": float(self.completion_temperature_spin.value()),
             "completion_max_tokens": int(self.completion_max_tokens_spin.value()),
             "debounce_ms": int(self.debounce_spin.value()),
+        }
+
+    def _selected_shortcut_and_prompt_values(self):
+        """Return the keyboard shortcuts and the prompt texts.
+
+        Returns
+        -------
+        dict
+            Shortcuts with surrounding spaces removed, and the system and
+            editor action prompts as typed.
+        """
+        return {
             "completion_shortcut": self.completion_shortcut_edit.text().strip(),
             "inline_prompt_shortcut": self.inline_prompt_shortcut_edit.text().strip(),
             "send_selection_shortcut": self.send_selection_shortcut_edit.text().strip(),
@@ -1306,6 +1521,18 @@ class AssistantSettingsDialog(QDialog):
             "prompt_fix": self.prompt_fix_edit.toPlainText(),
             "prompt_docstring": self.prompt_docstring_edit.toPlainText(),
             "prompt_ask": self.prompt_ask_edit.toPlainText(),
+        }
+
+    def _selected_appearance_and_timing_values(self):
+        """Return the theme, font, bubble and ghost-text timing settings.
+
+        Returns
+        -------
+        dict
+            Theme preset and colour overrides, chat and code fonts, syntax
+            styles, bubble geometry, the two delays and the popup policy.
+        """
+        return {
             # Theme
             "theme_preset": self.theme_preset_combo.currentData() or "default",
             "theme_color_overrides": serialize_color_overrides(
@@ -1326,5 +1553,4 @@ class AssistantSettingsDialog(QDialog):
             "idle_completion_delay_ms": int(self.idle_delay_spin.value()),
             "post_accept_completion_delay_ms": int(self.post_accept_delay_spin.value()),
             "native_popup_policy": self.selected_native_popup_policy(),
-        })
-        return AssistantSettings.from_mapping(selected).to_conf_dict()
+        }

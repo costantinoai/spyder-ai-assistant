@@ -77,6 +77,13 @@ class SkillManagerDialog(QDialog):
         tokens=None,
         parent=None,
     ):
+        """Build the three skill groups, the detail view and the buttons.
+
+        ``grouped`` maps "new", "enrolled" and "declined" to skill records;
+        ``roots`` and ``shadowed`` are the scanned folders and the skills
+        hidden by a same-named one; ``install_dir`` receives installed
+        skills; ``tokens`` theme the dialog; ``parent`` is the Qt parent.
+        """
         super().__init__(parent)
         self.setWindowTitle("Skills")
         self.resize(620, 520)

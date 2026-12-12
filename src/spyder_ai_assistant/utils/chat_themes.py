@@ -1,6 +1,6 @@
 """Built-in chat display color theme presets.
 
-Each preset provides both a dark and light variant with the same 23 color
+Each preset provides both a dark and light variant with the same 32 color
 keys the transcript's design tokens are built from. The resolver function merges user overrides
 on top of the selected preset so individual colors can be customized without
 losing the base palette.
@@ -67,7 +67,9 @@ EXPOSED_COLOR_KEYS = [
 # Primary body text was never affected: it starts above 8:1 everywhere.
 # tests/test_chat_themes_contrast.py keeps both floors honest.
 THEME_PRESETS = {
+    # Default palette, one variant per Spyder interface mode.
     "default": {
+        # Used when Spyder runs a dark interface theme.
         "dark": {
             "user_bg": "#1e3a5f", "user_text": "#e8e8e8",
             "user_label": "#7ab3ef",
@@ -87,6 +89,7 @@ THEME_PRESETS = {
             "table_border": "#444444", "table_header_bg": "#333333",
             "hr_color": "#555555",
         },
+        # Used when Spyder runs a light interface theme.
         "light": {
             "user_bg": "#d4e6f9", "user_text": "#1a1a1a",
             "user_label": "#2962a1",
@@ -107,7 +110,9 @@ THEME_PRESETS = {
             "hr_color": "#cccccc",
         },
     },
+    # Solarized palette, one variant per Spyder interface mode.
     "solarized": {
+        # Used when Spyder runs a dark interface theme.
         "dark": {
             "user_bg": "#073642", "user_text": "#eee8d5",
             "user_label": "#268bd2",
@@ -127,6 +132,7 @@ THEME_PRESETS = {
             "table_border": "#586e75", "table_header_bg": "#073642",
             "hr_color": "#586e75",
         },
+        # Used when Spyder runs a light interface theme.
         "light": {
             "user_bg": "#eee8d5", "user_text": "#002b36",
             "user_label": "#268bd2",
@@ -147,7 +153,9 @@ THEME_PRESETS = {
             "hr_color": "#93a1a1",
         },
     },
+    # Nord palette, one variant per Spyder interface mode.
     "nord": {
+        # Used when Spyder runs a dark interface theme.
         "dark": {
             "user_bg": "#3b4252", "user_text": "#eceff4",
             "user_label": "#88c0d0",
@@ -167,6 +175,7 @@ THEME_PRESETS = {
             "table_border": "#4c566a", "table_header_bg": "#3b4252",
             "hr_color": "#4c566a",
         },
+        # Used when Spyder runs a light interface theme.
         "light": {
             "user_bg": "#d8dee9", "user_text": "#2e3440",
             "user_label": "#5579a5",
@@ -187,7 +196,9 @@ THEME_PRESETS = {
             "hr_color": "#b8c5d6",
         },
     },
+    # Dracula palette, one variant per Spyder interface mode.
     "dracula": {
+        # Used when Spyder runs a dark interface theme.
         "dark": {
             "user_bg": "#44475a", "user_text": "#f8f8f2",
             "user_label": "#8be9fd",
@@ -207,6 +218,7 @@ THEME_PRESETS = {
             "table_border": "#6272a4", "table_header_bg": "#44475a",
             "hr_color": "#6272a4",
         },
+        # Used when Spyder runs a light interface theme.
         "light": {
             "user_bg": "#e8e6f0", "user_text": "#282a36",
             "user_label": "#7c3aed",
@@ -227,7 +239,9 @@ THEME_PRESETS = {
             "hr_color": "#b8b5c8",
         },
     },
+    # Gruvbox palette, one variant per Spyder interface mode.
     "gruvbox": {
+        # Used when Spyder runs a dark interface theme.
         "dark": {
             "user_bg": "#3c3836", "user_text": "#ebdbb2",
             "user_label": "#83a598",
@@ -247,6 +261,7 @@ THEME_PRESETS = {
             "table_border": "#665c54", "table_header_bg": "#3c3836",
             "hr_color": "#665c54",
         },
+        # Used when Spyder runs a light interface theme.
         "light": {
             "user_bg": "#ebdbb2", "user_text": "#282828",
             "user_label": "#427b58",
@@ -267,7 +282,9 @@ THEME_PRESETS = {
             "hr_color": "#a89984",
         },
     },
+    # Monokai palette, one variant per Spyder interface mode.
     "monokai": {
+        # Used when Spyder runs a dark interface theme.
         "dark": {
             "user_bg": "#3e3d32", "user_text": "#f8f8f2",
             "user_label": "#66d9ef",
@@ -287,6 +304,7 @@ THEME_PRESETS = {
             "table_border": "#75715e", "table_header_bg": "#3e3d32",
             "hr_color": "#75715e",
         },
+        # Used when Spyder runs a light interface theme.
         "light": {
             "user_bg": "#e8e8e0", "user_text": "#272822",
             "user_label": "#0077aa",
@@ -312,6 +330,7 @@ THEME_PRESETS = {
 
 def get_preset_names():
     """Return the list of available theme preset names."""
+    # Dictionary order is the order the settings combo lists them in.
     return list(THEME_PRESETS.keys())
 
 
@@ -328,8 +347,9 @@ def get_theme_colors(preset_name, is_dark, overrides=None):
         overrides: Optional dict of color key → hex value overrides.
 
     Returns:
-        A complete theme color dict (all 23 keys).
+        A complete theme color dict (all 32 keys).
     """
+    # An unknown preset name falls back to the default palette.
     preset = THEME_PRESETS.get(preset_name, THEME_PRESETS["default"])
     variant = "dark" if is_dark else "light"
     # Start with a copy of the preset variant
@@ -348,6 +368,7 @@ def get_theme_colors(preset_name, is_dark, overrides=None):
 
     # Apply user overrides
     if overrides:
+        # Only known keys with a non-empty value replace the preset colour.
         for key, value in overrides.items():
             if key in colors and value:
                 colors[key] = value
@@ -367,15 +388,20 @@ def parse_color_overrides(json_str):
     Returns:
         Dict of color key → hex value.
     """
+    # Nothing stored, or something that is not text: no overrides.
     if not json_str or not isinstance(json_str, str):
         return {}
+    # Malformed JSON is logged and ignored so a bad setting never breaks
+    # the pane.
     try:
         data = json.loads(json_str)
     except (json.JSONDecodeError, ValueError):
         logger.debug("Failed to parse theme color overrides: %r", json_str)
         return {}
+    # Only a JSON object can map keys to colours.
     if not isinstance(data, dict):
         return {}
+    # Keep known colour keys with string values; drop everything else.
     valid_keys = set(THEME_COLOR_KEYS)
     return {k: v for k, v in data.items() if k in valid_keys and isinstance(v, str)}
 
@@ -389,6 +415,7 @@ def serialize_color_overrides(overrides):
     Returns:
         JSON string. Empty overrides produce "{}".
     """
+    # No overrides store as an empty object; otherwise compact JSON.
     if not overrides:
         return "{}"
     return json.dumps(overrides, separators=(",", ":"))

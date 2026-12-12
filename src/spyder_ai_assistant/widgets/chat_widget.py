@@ -181,6 +181,17 @@ class ChatWidget(PluginMainWidget):
     ENABLE_SPINNER = True
 
     def __init__(self, name, plugin, parent=None):
+        """Set the pane's initial state; the widgets are built in ``setup``.
+
+        Parameters
+        ----------
+        name : str
+            Spyder's name for this main widget.
+        plugin : SpyderDockablePlugin
+            The plugin that owns the pane.
+        parent : QWidget, optional
+            The Qt parent.
+        """
         super().__init__(name, plugin, parent)
 
         # Currently selected provider-aware model entry from the combo box.
@@ -240,6 +251,46 @@ class ChatWidget(PluginMainWidget):
         connects signals between the UI and the background worker, and
         starts the worker thread.
         """
+        # Top of the pane: the model selector, the status and context
+        # labels and the console selector, then their places in the
+        # toolbar and in the context row below it.
+        self._build_toolbar_widgets()
+        context_row = self._build_context_row()
+
+        # The hamburger menu: create every action first, because the
+        # settings and session buttons below reuse several of them.
+        refresh_action = self._create_menu_actions()
+        self._fill_options_menu(refresh_action)
+
+        # The chat sessions as tabs, the input below them, and the action
+        # row with the debug, regenerate, session, settings, Stop and
+        # Send buttons.
+        self._build_session_tabs()
+        splitter = self._build_input_splitter()
+        controls_layout = self._build_action_row(refresh_action)
+
+        # Stack all rows into the pane, theme it and fix the keyboard order.
+        self._assemble_content_layout(context_row, splitter, controls_layout)
+        self._set_keyboard_tab_order()
+
+        # The worker and the controllers that drive turns and skills,
+        # then every signal between them and the widgets.
+        self._create_worker_and_turn_controller()
+        self._create_skill_services()
+        self._connect_worker_signals()
+        self._connect_ui_signals()
+
+        # Start the worker thread and fetch available models
+        self._thread.start()
+        self.sig_list_models.emit()
+
+    def _build_toolbar_widgets(self):
+        """Create the model selector, the status labels and the console selector.
+
+        These widgets sit in the toolbar and in the context row; only their
+        creation and styling happen here, their placement in
+        ``_build_context_row``.
+        """
         # --- Model selector in the main toolbar ---
         self.model_combo = QComboBox(self)
         self.model_combo.setMinimumWidth(140)
@@ -253,6 +304,7 @@ class ChatWidget(PluginMainWidget):
         self.model_combo.setToolTip("Select the AI model for chat")
         self.model_combo.ID = "ai_chat_model_selector"
 
+        # Status label: generation state and speed, shown in the footer.
         self.status_label = QLabel("Connecting...")
         self.status_label.ID = "ai_chat_status_label"
         # Spyder's ``ID`` is for its own action routing; the style engine can
@@ -282,6 +334,8 @@ class ChatWidget(PluginMainWidget):
         self.runtime_label.setObjectName("aiChatRuntime")
         self.runtime_label.setToolTip("Active IPython console runtime status")
 
+        # Console selector: hidden until there is more than one console to
+        # choose from; the first entry follows the active console.
         self.runtime_target_combo = QComboBox(self)
         self.runtime_target_combo.setMinimumWidth(120)
         self.runtime_target_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -293,6 +347,16 @@ class ChatWidget(PluginMainWidget):
         self.runtime_target_combo.ID = "ai_chat_runtime_target_selector"
         self.runtime_target_combo.addItem("Follow Active Console", "")
 
+    def _build_context_row(self):
+        """Put the model selector in the toolbar and build the context row.
+
+        Returns
+        -------
+        QHBoxLayout
+            The row with the editor context, the kernel status and the
+            console selector, placed below the toolbar.
+        """
+        # The model selector is the only control in the main toolbar.
         toolbar = self.get_main_toolbar()
         self.add_item_to_toolbar(
             self.model_combo, toolbar=toolbar, section="main",
@@ -303,7 +367,17 @@ class ChatWidget(PluginMainWidget):
         context_row.addWidget(self.context_label, 1)
         context_row.addWidget(self.runtime_label)
         context_row.addWidget(self.runtime_target_combo)
+        return context_row
 
+    def _create_menu_actions(self):
+        """Create the actions of the options menu.
+
+        Returns
+        -------
+        QAction
+            The "Refresh Models" action; the settings button's menu reuses it,
+            while the other actions are kept as attributes.
+        """
         # --- Options menu actions (hamburger menu in corner toolbar) ---
         refresh_action = self.create_action(
             "ai_chat_refresh_models",
@@ -360,6 +434,18 @@ class ChatWidget(PluginMainWidget):
             text="Provider Profiles...",
             triggered=self._open_provider_profiles_dialog,
         )
+        return refresh_action
+
+    def _fill_options_menu(self, refresh_action):
+        """Add the actions to the options (hamburger) menu, in menu order.
+
+        Parameters
+        ----------
+        refresh_action : QAction
+            The "Refresh Models" action, listed first.
+        """
+        # The menu order is the order a user scans: models, tabs, settings,
+        # code actions, then the session history and export.
         options_menu = self.get_options_menu()
         self.add_item_to_menu(refresh_action, menu=options_menu)
         self.add_item_to_menu(self._new_tab_action, menu=options_menu)
@@ -372,6 +458,8 @@ class ChatWidget(PluginMainWidget):
         self.add_item_to_menu(self._history_action, menu=options_menu)
         self.add_item_to_menu(self._export_action, menu=options_menu)
 
+    def _build_session_tabs(self):
+        """Create the tab widget, its "+" button, the session controller and the first tab."""
         # --- Tab widget for multiple chat sessions ---
         self._tab_widget = QTabWidget(self)
         self._tab_widget.setTabsClosable(True)
@@ -388,6 +476,7 @@ class ChatWidget(PluginMainWidget):
         add_tab_btn.clicked.connect(self._add_new_tab)
         self._tab_widget.setCornerWidget(add_tab_btn, Qt.TopRightCorner)
 
+        # The session controller owns the tabs' sessions and their history.
         self._session_ctrl = SessionController(
             self._tab_widget,
             appearance_applier=self._apply_current_appearance,
@@ -409,6 +498,14 @@ class ChatWidget(PluginMainWidget):
         # Create the first tab
         self._add_new_tab()
 
+    def _build_input_splitter(self):
+        """Create the chat input and the splitter that holds it below the tabs.
+
+        Returns
+        -------
+        QSplitter
+            The vertical splitter with the tabs on top and the input below.
+        """
         # Chat input: text field with Enter-to-send, Shift+Enter for newline
         self.chat_input = ChatInput(self)
 
@@ -419,10 +516,43 @@ class ChatWidget(PluginMainWidget):
         splitter.addWidget(self.chat_input)
         splitter.setStretchFactor(0, 4)  # Tabs get ~80% of space
         splitter.setStretchFactor(1, 1)  # Input gets ~20% of space
+        return splitter
 
+    def _build_action_row(self, refresh_action):
+        """Create the action row below the input.
+
+        Parameters
+        ----------
+        refresh_action : QAction
+            The "Refresh Models" action, also listed in the settings menu.
+
+        Returns
+        -------
+        QHBoxLayout
+            The row: debug, regenerate, sessions and settings on the left,
+            Stop and Send on the right.
+        """
         # Compact action row: keep the common actions visible while moving
         # the lower-frequency debug variants behind a small menu button.
         controls_layout = QHBoxLayout()
+        self._build_debug_menu_button()
+        # The buttons that open menus: regenerate, settings and sessions.
+        self._build_menu_buttons(refresh_action)
+        # Stop and Send, then the width rule shared by the labelled buttons.
+        self._build_send_buttons()
+        # Left group, a stretch, then the two send controls on the right.
+        controls_layout.addWidget(self.debug_menu_btn)
+        controls_layout.addWidget(self.regenerate_btn)
+        controls_layout.addWidget(self.session_btn)
+        controls_layout.addWidget(self.chat_settings_btn)
+        controls_layout.addStretch()
+        controls_layout.addWidget(self.stop_btn)
+        controls_layout.addWidget(self.send_btn)
+        return controls_layout
+
+    def _build_debug_menu_button(self):
+        """Create one action per debug variant and the Debug menu button."""
+        # One registered action per debug variant, keyed by its name.
         self._debug_actions = {
             action: self.create_action(
                 f"ai_chat_debug_{action}",
@@ -431,6 +561,7 @@ class ChatWidget(PluginMainWidget):
             )
             for action in DEBUG_ACTION_LABELS
         }
+        # One menu button holds all debug variants, so the row stays short.
         self.debug_menu_btn = QToolButton(self)
         self.debug_menu_btn.setText("Debug")
         self.debug_menu_btn.setIcon(ima.icon("bug"))
@@ -438,17 +569,28 @@ class ChatWidget(PluginMainWidget):
         self.debug_menu_btn.setToolTip(
             "Runtime-aware debugging actions for the active chat tab"
         )
+        # The menu lists the variants in the order the labels define.
         debug_menu = QMenu(self.debug_menu_btn)
         for action in DEBUG_ACTION_LABELS:
             debug_menu.addAction(self._debug_actions[action])
         self.debug_menu_btn.setMenu(debug_menu)
 
+    def _build_menu_buttons(self, refresh_action):
+        """Create the Regenerate, Settings and Sessions tool buttons with their menus.
+
+        Parameters
+        ----------
+        refresh_action : QAction
+            The "Refresh Models" action, listed at the end of the settings menu.
+        """
+        # Regenerate: a plain button, connected in _connect_ui_signals.
         self.regenerate_btn = QToolButton(self)
         self.regenerate_btn.setText("Regenerate")
         self.regenerate_btn.setIcon(ima.icon("restart"))
         self.regenerate_btn.setToolTip(
             "Remove the last assistant answer on this tab and ask again"
         )
+        # Settings: the assistant, tab and provider dialogs in one menu.
         self.chat_settings_btn = QToolButton(self)
         self.chat_settings_btn.setText("Settings")
         self.chat_settings_btn.setIcon(ima.icon("configure"))
@@ -466,6 +608,8 @@ class ChatWidget(PluginMainWidget):
         settings_menu.addSeparator()
         settings_menu.addAction(refresh_action)
         self.chat_settings_btn.setMenu(settings_menu)
+        # Sessions: a click opens the history browser, the arrow opens the
+        # other session actions.
         self.session_btn = QToolButton(self)
         self.session_btn.setText("Sessions")
         self.session_btn.setIcon(ima.icon("history"))
@@ -482,6 +626,10 @@ class ChatWidget(PluginMainWidget):
         # Backward-compatible alias used by older harnesses.
         self.history_btn = self.session_btn
 
+    def _build_send_buttons(self):
+        """Create the Stop and Send buttons and size the labelled action buttons."""
+        # Stop is hidden until a response streams; Send is enabled only once
+        # there is text to send.
         self.stop_btn = QPushButton("Stop")
         self.send_btn = QPushButton("Send")
         self.stop_btn.setObjectName("aiChatStop")
@@ -493,6 +641,7 @@ class ChatWidget(PluginMainWidget):
         for button in (self.send_btn, self.stop_btn):
             button.setMinimumHeight(30)
         self.send_btn.setEnabled(False)
+        # The four labelled buttons that lose their labels in a narrow dock.
         self._action_row_buttons = (
             self.debug_menu_btn,
             self.regenerate_btn,
@@ -505,14 +654,19 @@ class ChatWidget(PluginMainWidget):
             # width; resizeEvent then drops the labels before anything clips.
             button.setMinimumWidth(28)
         self._apply_action_row_style(self.width())
-        controls_layout.addWidget(self.debug_menu_btn)
-        controls_layout.addWidget(self.regenerate_btn)
-        controls_layout.addWidget(self.session_btn)
-        controls_layout.addWidget(self.chat_settings_btn)
-        controls_layout.addStretch()
-        controls_layout.addWidget(self.stop_btn)
-        controls_layout.addWidget(self.send_btn)
 
+    def _assemble_content_layout(self, context_row, splitter, controls_layout):
+        """Stack the pane's rows into its layout and apply the theme.
+
+        Parameters
+        ----------
+        context_row : QHBoxLayout
+            The editor context and kernel row.
+        splitter : QSplitter
+            The tabs above the input.
+        controls_layout : QHBoxLayout
+            The action row.
+        """
         # Assemble the content layout (splitter + compact controls)
         content_layout = QVBoxLayout()
         content_layout.setContentsMargins(6, 4, 6, 4)
@@ -522,6 +676,7 @@ class ChatWidget(PluginMainWidget):
         content_layout.addLayout(controls_layout)
         content_layout.addWidget(self.provider_issue_label)
         content_layout.addWidget(self._build_skill_notice())
+        # Footer: the input hint on the left, the status on the right.
         footer = QHBoxLayout()
         # Kept as an attribute: it is the one place the active skill and the
         # "/" affordance are shown. The pane deliberately does not grow a
@@ -536,9 +691,12 @@ class ChatWidget(PluginMainWidget):
         footer.addWidget(self.status_label)
         content_layout.addLayout(footer)
 
+        # Install the layout, then style the pane from the current theme.
         self.setLayout(content_layout)
         self._apply_ui_theme()
 
+    def _set_keyboard_tab_order(self):
+        """Set the order in which Tab walks through the pane's controls."""
         # Explicit tab order. Qt's default follows construction order, which
         # here put the toolbar combos and the action buttons in an order
         # that did not match the pane's reading order, and nothing in this
@@ -558,10 +716,18 @@ class ChatWidget(PluginMainWidget):
         ):
             self.setTabOrder(earlier, later)
 
+    def _create_worker_and_turn_controller(self):
+        """Create the background worker, its thread and the turn controller.
+
+        The worker is moved to its thread here; the thread starts at the
+        end of ``setup``, once every signal is connected.
+        """
         # --- Background worker thread ---
         self._thread = QThread(None)
         self._worker = ChatWorker(settings=self._chat_provider_settings())
         self._worker.moveToThread(self._thread)
+        # The turn controller sends through the pane's signal and aborts
+        # through the pane, so it never touches the worker directly.
         self._turn_ctrl = TurnController(
             send_chat_emitter=self.sig_send_chat.emit,
             worker_abort=self._abort_worker_request,
@@ -572,6 +738,8 @@ class ChatWidget(PluginMainWidget):
         # through this callback rather than from the response handler.
         self._turn_ctrl.runtime_continuation = self._continue_turn_after_tool
 
+    def _create_skill_services(self):
+        """Create the skill controller and the "/" popup on the chat input."""
         # Skills: discovery, the enrolment collection and the active skill.
         # Created here so the "/" popup works even if the plugin never gets
         # around to injecting a project resolver or a worker executor; those
@@ -594,6 +762,8 @@ class ChatWidget(PluginMainWidget):
             parent=self,
         )
 
+    def _connect_worker_signals(self):
+        """Connect the pane's request signals to the worker and its results back."""
         # Main thread → worker: dispatch work requests via signals
         self.sig_send_chat.connect(self._worker.send_chat)
         self.sig_list_models.connect(self._worker.list_models)
@@ -612,6 +782,8 @@ class ChatWidget(PluginMainWidget):
         self._worker.error_occurred.connect(self._on_discovery_error)
         self._worker.status_changed.connect(self._on_status_changed)
 
+    def _connect_ui_signals(self):
+        """Connect the input, buttons, selectors and tabs to their handlers."""
         # UI signal connections
         self.chat_input.textChanged.connect(self._sync_send_controls)
         self.chat_input.submit_requested.connect(self._send_message)
@@ -627,10 +799,6 @@ class ChatWidget(PluginMainWidget):
         )
         self._tab_widget.currentChanged.connect(self._on_current_tab_changed)
         self._sync_session_controls()
-
-        # Start the worker thread and fetch available models
-        self._thread.start()
-        self.sig_list_models.emit()
 
     def resizeEvent(self, event):
         """Switch the action row between labelled and icon-only buttons."""
@@ -872,6 +1040,7 @@ class ChatWidget(PluginMainWidget):
     # --- Worker signal handlers (called on main thread) ---
 
     def _abort_worker_request(self):
+        """Abort the chat request the worker is running for this pane."""
         self._worker.abort(self._worker_request_id or "")
         self._worker_request_id = None
 
@@ -914,28 +1083,71 @@ class ChatWidget(PluginMainWidget):
         self._worker.cancel_request(request_id)
 
     def _on_request_chunk(self, request_id, text):
+        """Pass a streamed chunk on when it belongs to the current chat turn.
+
+        Parameters
+        ----------
+        request_id : str
+            The request the chunk belongs to.
+        text : str
+            The streamed text.
+        """
+        # Chunks of detached or abandoned requests never reach the transcript.
         if request_id == self._worker_request_id:
             self._on_chunk(text)
 
     def _on_request_response(self, request_id, text, metrics):
+        """Route a finished answer to its detached caller or to the chat turn.
+
+        Parameters
+        ----------
+        request_id : str
+            The request that finished.
+        text : str
+            The whole answer.
+        metrics : dict
+            Provider metrics for the generation speed.
+        """
+        # A detached request's answer goes back to whoever sent it.
         if request_id in self._detached_request_ids:
             self._detached_request_ids.discard(request_id)
             self.sig_detached_response.emit(request_id, text)
             return
+        # The current chat turn's answer: forget the id, then finish the turn.
         if request_id == self._worker_request_id:
             self._worker_request_id = None
             self._on_response(text, metrics)
 
     def _on_request_error(self, request_id, message):
+        """Route a request error to its detached caller or to the chat turn.
+
+        Parameters
+        ----------
+        request_id : str
+            The request that failed.
+        message : str
+            The error text.
+        """
+        # A detached request's error goes back to whoever sent it.
         if request_id in self._detached_request_ids:
             self._detached_request_ids.discard(request_id)
             self.sig_detached_error.emit(request_id, message)
             return
+        # The current chat turn's error ends that turn.
         if request_id == self._worker_request_id:
             self._worker_request_id = None
             self._on_error(message)
 
     def _on_discovery_error(self, message):
+        """Show a model discovery failure without interrupting a running answer.
+
+        Parameters
+        ----------
+        message : str
+            The error, kept in the status tooltip.
+        """
+        # The full error stays in the tooltip; the label changes only when
+        # it does not show a generation in progress.
         self.status_label.setToolTip(message)
         if not self._generating:
             self.status_label.setText("Model discovery failed")
@@ -957,24 +1169,31 @@ class ChatWidget(PluginMainWidget):
         Finalizes the streaming display, saves the response to the
         generating session's history, and updates status with speed.
         Strips <think>...</think> blocks from the saved history.
+
+        Parameters
+        ----------
+        full_text : str
+            The whole answer the model streamed.
+        metrics : dict
+            Provider metrics; ``eval_count`` and ``eval_duration`` (in
+            nanoseconds) give the generation speed when present.
         """
+        # The turn controller decides what the answer means: a final
+        # reply, a tool call to run, an error, a limit or nothing at all.
         session = self._generating_session
         action, payload = self._turn_ctrl.process_response(full_text, session)
 
+        # A provider or parsing problem ends the turn with an error.
         if action == "error":
             self._on_error(payload)
             return
 
+        # Too many tool calls in one turn: close it with the error.
         if action == "limit":
-            # Stopped at the tool-call limit: the exchange is closed with
-            # the error, so the prompt does not dangle in the history.
-            self._turn_ctrl.close_turn_at_limit(session, payload)
-            self._notify_session_state_changed("turn-limit")
-            self._turn_ctrl.finish_turn()
-            self._set_generating(False)
-            self.status_label.setText("Error")
+            self._finish_turn_at_limit(session, payload)
             return
 
+        # A tool call answered at once: send its result back to the model.
         if action == "runtime_continue":
             self._dispatch_messages(
                 session,
@@ -989,38 +1208,94 @@ class ChatWidget(PluginMainWidget):
             # _continue_turn_after_tool resumes it.
             return
 
+        # The model said nothing: tell the user instead of saving a blank.
         if session and action == "empty":
-            logger.warning(
-                "Chat model %s/%s returned an empty response",
-                self._current_provider or "<provider>",
-                self._current_model or "<model>",
-            )
-            session.display.finish_assistant_message()
-            session.display.append_error(
-                "The selected chat model returned an empty response. "
-                "Try another chat model."
-            )
-            self._turn_ctrl.finish_turn()
-            self._set_generating(False)
-            self.status_label.setText("Empty response")
+            self._finish_empty_response(session)
             return
 
+        # A final reply: save it to the session, end the turn and show
+        # the generation speed.
         if session:
-            session.display.finish_assistant_message()
-            reply = {"role": "assistant", "content": payload}
-            # What the turn showed about proposed edits is saved with the
-            # reply, so a restored session shows it again.
-            notices = self._turn_ctrl.turn_notices()
-            if notices:
-                reply["notices"] = notices
-            session.messages.append(reply)
-            session.touch()
-            self._refresh_session_title(session)
-            self._notify_session_state_changed("assistant-response")
+            self._save_assistant_reply(session, payload)
 
         self._turn_ctrl.finish_turn()
         self._set_generating(False)
+        self._show_generation_speed(metrics)
 
+    def _finish_turn_at_limit(self, session, message):
+        """End a turn that stopped at the tool-call limit.
+
+        Parameters
+        ----------
+        session : ChatSession
+            The session that generated the turn.
+        message : str
+            The limit error shown in the transcript and saved with it.
+        """
+        # Stopped at the tool-call limit: the exchange is closed with
+        # the error, so the prompt does not dangle in the history.
+        self._turn_ctrl.close_turn_at_limit(session, message)
+        self._notify_session_state_changed("turn-limit")
+        self._turn_ctrl.finish_turn()
+        self._set_generating(False)
+        self.status_label.setText("Error")
+
+    def _finish_empty_response(self, session):
+        """End a turn whose answer was empty, with an error in the transcript.
+
+        Parameters
+        ----------
+        session : ChatSession
+            The session that generated the turn.
+        """
+        # Logged with the model, since an empty answer usually means the
+        # model or its endpoint is misconfigured.
+        logger.warning(
+            "Chat model %s/%s returned an empty response",
+            self._current_provider or "<provider>",
+            self._current_model or "<model>",
+        )
+        session.display.finish_assistant_message()
+        session.display.append_error(
+            "The selected chat model returned an empty response. "
+            "Try another chat model."
+        )
+        self._turn_ctrl.finish_turn()
+        self._set_generating(False)
+        self.status_label.setText("Empty response")
+
+    def _save_assistant_reply(self, session, content):
+        """Close the streamed message and save the reply to the session.
+
+        Parameters
+        ----------
+        session : ChatSession
+            The session that generated the turn.
+        content : str
+            The reply text to save, without the model's thinking.
+        """
+        session.display.finish_assistant_message()
+        reply = {"role": "assistant", "content": content}
+        # What the turn showed about proposed edits is saved with the
+        # reply, so a restored session shows it again.
+        notices = self._turn_ctrl.turn_notices()
+        if notices:
+            reply["notices"] = notices
+        # Record the reply, refresh the tab title and persist the session.
+        session.messages.append(reply)
+        session.touch()
+        self._refresh_session_title(session)
+        self._notify_session_state_changed("assistant-response")
+
+    def _show_generation_speed(self, metrics):
+        """Show "Ready", with the tokens per second when the metrics have them.
+
+        Parameters
+        ----------
+        metrics : dict
+            Provider metrics with ``eval_count`` and ``eval_duration``
+            (nanoseconds), either of which may be missing or zero.
+        """
         # Display generation speed if metrics are available
         eval_count = metrics.get("eval_count", 0)
         eval_duration = metrics.get("eval_duration", 0)

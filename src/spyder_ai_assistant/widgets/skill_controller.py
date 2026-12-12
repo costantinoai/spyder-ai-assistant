@@ -63,6 +63,23 @@ class SkillController(QObject):
         enrolment_path=None,
         parent=None,
     ):
+        """Store the collaborators; nothing is scanned until asked.
+
+        Parameters
+        ----------
+        project_path_resolver : callable, optional
+            Returns the active project root, or "".
+        settings_resolver : callable, optional
+            Returns the skill settings dict.
+        roots_provider : callable, optional
+            Returns the roots to scan instead of the standard ones.
+        executor : BackgroundToolExecutor, optional
+            Runs scans off the GUI thread; None scans inline.
+        enrolment_path : str, optional
+            Where the enrolment state (added and ignored skills) is saved.
+        parent : QObject, optional
+            The Qt parent.
+        """
         super().__init__(parent)
         # Returns the roots to scan, overriding the standard table. Exists so
         # a test or a validation harness can scan a fixture tree *only*: the
@@ -83,6 +100,8 @@ class SkillController(QObject):
         self._executor = executor
         self._enrolment_path = enrolment_path
 
+        # Results of the last scan, grouped by enrolment state, and whether
+        # a scan is running now.
         self._all_skills = []
         self._shadowed = []
         self._grouped = {"enrolled": [], "new": [], "declined": []}

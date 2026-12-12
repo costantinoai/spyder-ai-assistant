@@ -1,6 +1,7 @@
-"""Thin, stateless wrappers around completion backends.
+"""Thin wrappers around the Ollama and OpenAI-compatible model servers.
 
-This module provides blocking client helpers for inline completions.
+This module provides blocking client helpers for inline completions, and
+the Ollama client that the chat provider streams through.
 They have no Qt dependencies and must only be called from a worker thread.
 
 All methods are synchronous (blocking).
@@ -21,7 +22,7 @@ from ollama import Client
 logger = logging.getLogger(__name__)
 
 # The ollama package waits forever by default, so a server that stops
-# answering left a chat request hanging until Stop. Connecting must be quick;
+# answering would leave a chat request hanging until Stop. Connecting must be quick;
 # between two pieces of an answer a large model may first have to load, so
 # that wait is long but finite.
 OLLAMA_CONNECT_TIMEOUT_S = 5.0
@@ -35,12 +36,27 @@ MODEL_KEEP_ALIVE = "30m"
 
 
 def _blank_line_after_complete_statement(prefix):
-    """Return True when the cursor is on a fresh line after a complete line."""
+    """Return True when the cursor is on a fresh line after a complete line.
+
+    Parameters
+    ----------
+    prefix : str
+        The document text before the cursor.
+
+    Returns
+    -------
+    bool
+        True when the current line is blank and the last non-blank line
+        does not leave a statement open.
+    """
+    # Text on the current line means the person is mid-statement.
     text = str(prefix or "")
     current_line = text.rsplit("\n", 1)[-1]
     if current_line.strip():
         return False
 
+    # Look at the last non-blank line: an open bracket, a trailing operator,
+    # a continuation or a block opener means the statement goes on.
     lines = text.splitlines()
     for line in reversed(lines):
         stripped = line.rstrip()
@@ -57,12 +73,37 @@ def _blank_line_after_complete_statement(prefix):
 
 
 def _has_meaningful_suffix_context(suffix):
-    """Return True when the suffix contains more than whitespace."""
+    """Return True when the suffix contains more than whitespace.
+
+    Parameters
+    ----------
+    suffix : str
+        The document text after the cursor.
+
+    Returns
+    -------
+    bool
+        Whether a fill-in-the-middle request has right-side context to use.
+    """
     return bool(str(suffix or "").strip())
 
 
 def build_completion_system_prompt(system=None, *, blank_line_mode=False):
-    """Return the shared system prompt for completion backends."""
+    """Return the shared system prompt for completion backends.
+
+    Parameters
+    ----------
+    system : str, optional
+        A custom prompt that replaces the default rules.
+    blank_line_mode : bool
+        Add a rule against continuing the previous line, for a cursor on a
+        fresh line after a complete statement.
+
+    Returns
+    -------
+    str
+        The system prompt.
+    """
     base = system or (
         "You are a code completion engine inside an IDE. "
         "Fill in the code between the prefix (before cursor) and "
@@ -88,7 +129,19 @@ def build_completion_system_prompt(system=None, *, blank_line_mode=False):
 
 
 def build_completion_stop_sequences(single_line=False):
-    """Return default stop sequences for inline completions."""
+    """Return default stop sequences for inline completions.
+
+    Parameters
+    ----------
+    single_line : bool
+        Whether only the current line should be completed.
+
+    Returns
+    -------
+    list of str
+        A newline for one line; otherwise three blank lines, the start of a
+        new class or function, or a new Spyder cell.
+    """
     if single_line:
         return ["\n"]
     return [
@@ -100,7 +153,18 @@ def build_completion_stop_sequences(single_line=False):
 
 
 def _is_blank_line_completion_context(prefix):
-    """Return True when the cursor sits on an otherwise blank line."""
+    """Return True when the cursor sits on an otherwise blank line.
+
+    Parameters
+    ----------
+    prefix : str
+        The document text before the cursor.
+
+    Returns
+    -------
+    bool
+        Whether the text after the last newline is only whitespace.
+    """
     current_line = (prefix or "").rsplit("\n", 1)[-1]
     return not current_line.strip()
 
@@ -112,7 +176,24 @@ def build_completion_user_prompt(
     *,
     blank_line_mode=False,
 ):
-    """Render one provider-agnostic prefix/suffix completion prompt."""
+    """Render one provider-agnostic prefix/suffix completion prompt.
+
+    Parameters
+    ----------
+    prefix, suffix : str
+        Code before and after the cursor.
+    single_line : bool
+        Ask for a short continuation of the current line.
+    blank_line_mode : bool
+        Ask for a new statement on the blank current line; this wins over
+        ``single_line``.
+
+    Returns
+    -------
+    str
+        The user message for a chat-style completion request.
+    """
+    # How much code to ask for.
     completion_scope = (
         "Return a concise continuation for the current line."
         if single_line
@@ -138,7 +219,18 @@ def build_completion_user_prompt(
 
 
 def _looks_like_empty_completion_meta(text):
-    """Return True when one completion response is only formatting/meta."""
+    """Return True when one completion response is only formatting/meta.
+
+    Parameters
+    ----------
+    text : str
+        The raw completion.
+
+    Returns
+    -------
+    bool
+        True for an empty answer or a bare code fence or language tag.
+    """
     stripped = str(text or "").strip().lower()
     if not stripped:
         return True
@@ -158,11 +250,20 @@ class OllamaClient:
     for the plugin's backend worker. All methods are blocking — they must
     be called from a background thread to avoid freezing the UI.
 
-    Args:
-        host: Ollama server URL (e.g., "http://localhost:11434").
+    Parameters
+    ----------
+    host : str
+        Ollama server URL (e.g., "http://localhost:11434").
     """
 
     def __init__(self, host=DEFAULT_OLLAMA_HOST):
+        """Build the ollama client with bounded connect and read timeouts.
+
+        Parameters
+        ----------
+        host : str
+            Ollama server URL.
+        """
         self._host = host
         self._client = Client(
             host=host,
@@ -213,6 +314,7 @@ class OllamaClient:
         try:
             response = self._client.list()
             models = []
+            # Keep text models only, with the metadata the selector shows.
             for m in response.models:
                 if not self._generates_text(m.model):
                     logger.info("Leaving out %s: it cannot generate text", m.model)
@@ -239,6 +341,16 @@ class OllamaClient:
         model. When the answer is unknown (an Ollama too old to report
         capabilities, or a failed call) the model is kept, as it was before
         this check existed.
+
+        Parameters
+        ----------
+        name : str
+            Model name.
+
+        Returns
+        -------
+        bool
+            False only when Ollama lists capabilities without "completion".
         """
         try:
             capabilities = self._client.show(name).capabilities
@@ -274,6 +386,7 @@ class OllamaClient:
             ollama.ResponseError: Model not found or server error.
             ConnectionError: Ollama server is unreachable.
         """
+        # Ask for a streamed answer and keep the model loaded afterwards.
         stream = self._client.chat(
             model=model,
             messages=messages,
@@ -303,6 +416,8 @@ class OllamaClient:
 
     def close(self):
         """Release the underlying HTTP connection pool."""
+        # The ollama client keeps its httpx client in ``_client``; close that
+        # when present, else the ollama client itself if it can be closed.
         inner = getattr(self._client, "_client", None)
         closer = getattr(inner, "close", None) or getattr(self._client, "close", None)
         if callable(closer):
@@ -318,6 +433,16 @@ class OllamaClient:
         model and return"; nothing is generated. Returns the elapsed
         seconds. Raises on connection or model errors so the caller can
         surface them.
+
+        Parameters
+        ----------
+        model : str
+            Model name.
+
+        Returns
+        -------
+        float
+            Seconds the load took.
         """
         started = time.monotonic()
         self._client.generate(
@@ -366,22 +491,15 @@ class OllamaClient:
             ollama.ResponseError: Model not found or server error.
             ConnectionError: Ollama server is unreachable.
         """
-        from ollama import ResponseError
-
+        # Decide once whether the cursor starts a fresh statement: it changes
+        # both the prompt and the chat fallback below.
         blank_line_mode = _blank_line_after_complete_statement(prefix)
         default_system = build_completion_system_prompt(
             system=system,
             blank_line_mode=blank_line_mode,
         )
-        merged_options = dict(options or {})
-
-        # Add stop sequences to prevent the model from generating too much.
-        # Stop on patterns that indicate a new top-level definition or
-        # excessive blank lines (signals the function/block is complete).
-        if "stop" not in merged_options:
-            merged_options["stop"] = build_completion_stop_sequences(
-                single_line=single_line
-            )
+        # Stop sequences keep the model from writing past the block.
+        merged_options = self._completion_options(options, single_line)
         logger.info(
             "Ollama completion request: host=%s model=%s single_line=%s prefix_chars=%d suffix_chars=%d stop=%s",
             self._host,
@@ -401,46 +519,146 @@ class OllamaClient:
         )
 
         if use_suffix:
-            try:
-                response = self._client.generate(
-                    model=model,
-                    prompt=prefix,
-                    suffix=suffix,
-                    system=default_system,
-                    options=merged_options,
-                    stream=False,
-                    keep_alive=MODEL_KEEP_ALIVE,
-                )
-                logger.info(
-                    "Ollama completion response received via FIM: model=%s chars=%d",
-                    model,
-                    len(getattr(response, "response", "") or ""),
-                )
-                return response.response
-            except ResponseError as e:
-                if "does not support insert" in str(e):
-                    # Model doesn't support FIM — remember this and fall back
-                    self._fim_unsupported_models.add(model)
-                    logger.info(
-                        "Model %s doesn't support FIM, falling back to "
-                        "prefix-only completion", model
-                    )
-                else:
-                    raise
+            answered, fim_text = self._generate_with_suffix(
+                model, prefix, suffix, default_system, merged_options
+            )
+            if answered:
+                return fim_text
 
         # Prefix-only fallback works poorly on several local models because it
         # tends to emit markdown fences or other meta tokens. Use the chat API
         # instead, which behaves much more reliably for these models.
+        chat_text = self._complete_via_chat_fallback(
+            model, prefix, suffix, default_system, merged_options,
+            single_line, blank_line_mode,
+        )
+        if chat_text is not None:
+            return chat_text
+
+        # Last resort: a plain prefix-only generate call.
+        return self._generate_prefix_only(
+            model, prefix, default_system, merged_options
+        )
+
+    @staticmethod
+    def _completion_options(options, single_line):
+        """Return the generation options with stop sequences filled in.
+
+        Parameters
+        ----------
+        options : dict or None
+            Options from the caller; a ``stop`` entry there is kept.
+        single_line : bool
+            Whether to stop at the first newline.
+
+        Returns
+        -------
+        dict
+            A copy of the options with ``stop`` set.
+        """
+        merged_options = dict(options or {})
+
+        # Add stop sequences to prevent the model from generating too much.
+        # Stop on patterns that indicate a new top-level definition or
+        # excessive blank lines (signals the function/block is complete).
+        if "stop" not in merged_options:
+            merged_options["stop"] = build_completion_stop_sequences(
+                single_line=single_line
+            )
+        return merged_options
+
+    def _generate_with_suffix(self, model, prefix, suffix, system, options):
+        """Ask for a fill-in-the-middle completion with prefix and suffix.
+
+        Parameters
+        ----------
+        model : str
+            Ollama model name.
+        prefix, suffix : str
+            Code before and after the cursor.
+        system : str
+            System prompt.
+        options : dict
+            Generation options with stop sequences.
+
+        Returns
+        -------
+        tuple of (bool, str)
+            ``(True, text)`` when the model answered; ``(False, "")`` when
+            it does not support FIM, so the caller falls back.
+
+        Raises
+        ------
+        ollama.ResponseError
+            Any other server error.
+        """
+        from ollama import ResponseError
+
+        try:
+            response = self._client.generate(
+                model=model,
+                prompt=prefix,
+                suffix=suffix,
+                system=system,
+                options=options,
+                stream=False,
+                keep_alive=MODEL_KEEP_ALIVE,
+            )
+            logger.info(
+                "Ollama completion response received via FIM: model=%s chars=%d",
+                model,
+                len(getattr(response, "response", "") or ""),
+            )
+            return True, response.response
+        except ResponseError as e:
+            if "does not support insert" in str(e):
+                # Model doesn't support FIM — remember this and fall back
+                self._fim_unsupported_models.add(model)
+                logger.info(
+                    "Model %s doesn't support FIM, falling back to "
+                    "prefix-only completion", model
+                )
+            else:
+                raise
+        return False, ""
+
+    def _complete_via_chat_fallback(self, model, prefix, suffix, system,
+                                    options, single_line, blank_line_mode):
+        """Ask for the completion through the chat API instead of FIM.
+
+        Parameters
+        ----------
+        model : str
+            Ollama model name.
+        prefix, suffix : str
+            Code before and after the cursor.
+        system : str
+            System prompt.
+        options : dict
+            Generation options with stop sequences.
+        single_line : bool
+            Whether a one-line completion was asked for.
+        blank_line_mode : bool
+            Whether the cursor starts a fresh statement.
+
+        Returns
+        -------
+        str or None
+            The completion, or None when the chat call failed or gave only
+            fences or other meta text, so the caller tries prefix-only.
+        """
         try:
             response_text = self._generate_completion_via_chat(
                 model=model,
                 prefix=prefix,
                 suffix=suffix,
-                system=default_system,
-                options=merged_options,
+                system=system,
+                options=options,
                 single_line=single_line,
                 blank_line_mode=blank_line_mode,
             )
+            # Meta-only output on a blank line: the one-line stop cut the
+            # answer at its first newline, so try once more with block stops.
             if _looks_like_empty_completion_meta(response_text):
                 logger.info(
                     "Ollama completion chat fallback returned meta-only output: model=%s raw=%r",
@@ -448,24 +666,8 @@ class OllamaClient:
                     response_text,
                 )
                 if single_line and _is_blank_line_completion_context(prefix):
-                    retry_options = dict(merged_options)
-                    retry_options["stop"] = build_completion_stop_sequences(
-                        single_line=False
-                    )
-                    retry_text = self._generate_completion_via_chat(
-                        model=model,
-                        prefix=prefix,
-                        suffix=suffix,
-                        system=default_system,
-                        options=retry_options,
-                        single_line=False,
-                        blank_line_mode=blank_line_mode,
-                    )
-                    logger.info(
-                        "Ollama completion blank-line retry response received via chat fallback: model=%s chars=%d raw=%r",
-                        model,
-                        len(retry_text or ""),
-                        retry_text,
+                    retry_text = self._retry_blank_line_via_chat(
+                        model, prefix, suffix, system, options, blank_line_mode
                     )
                     if not _looks_like_empty_completion_meta(retry_text):
                         return retry_text
@@ -474,6 +676,7 @@ class OllamaClient:
                 model,
                 len(response_text or ""),
             )
+            # Only real code counts as an answer.
             if not _looks_like_empty_completion_meta(response_text):
                 return response_text
         except Exception as chat_error:
@@ -482,12 +685,75 @@ class OllamaClient:
                 model,
                 chat_error,
             )
+        return None
 
+    def _retry_blank_line_via_chat(self, model, prefix, suffix, system,
+                                   options, blank_line_mode):
+        """Repeat the chat completion with multi-line stop sequences.
+
+        Parameters
+        ----------
+        model : str
+            Ollama model name.
+        prefix, suffix : str
+            Code before and after the cursor.
+        system : str
+            System prompt.
+        options : dict
+            The first request's options; copied, not changed.
+        blank_line_mode : bool
+            Whether the cursor starts a fresh statement.
+
+        Returns
+        -------
+        str
+            The retried completion text.
+        """
+        retry_options = dict(options)
+        retry_options["stop"] = build_completion_stop_sequences(
+            single_line=False
+        )
+        retry_text = self._generate_completion_via_chat(
+            model=model,
+            prefix=prefix,
+            suffix=suffix,
+            system=system,
+            options=retry_options,
+            single_line=False,
+            blank_line_mode=blank_line_mode,
+        )
+        logger.info(
+            "Ollama completion blank-line retry response received via chat fallback: model=%s chars=%d raw=%r",
+            model,
+            len(retry_text or ""),
+            retry_text,
+        )
+        return retry_text
+
+    def _generate_prefix_only(self, model, prefix, system, options):
+        """Ask for a completion from the prefix alone, without the suffix.
+
+        Parameters
+        ----------
+        model : str
+            Ollama model name.
+        prefix : str
+            Code before the cursor.
+        system : str
+            System prompt.
+        options : dict
+            Generation options with stop sequences.
+
+        Returns
+        -------
+        str
+            The completion text, possibly meta-only (logged, not filtered).
+        """
         response = self._client.generate(
             model=model,
             prompt=prefix,
-            system=default_system,
-            options=merged_options,
+            system=system,
+            options=options,
             stream=False,
             keep_alive=MODEL_KEEP_ALIVE,
         )
@@ -497,6 +763,8 @@ class OllamaClient:
             model,
             len(response_text),
         )
+        # Nothing better is left to try, so meta-only output is returned
+        # as it is and only noted in the log.
         if _looks_like_empty_completion_meta(response_text):
             logger.info(
                 "Ollama prefix-only completion looks like empty meta output: model=%s raw=%r",
@@ -509,7 +777,29 @@ class OllamaClient:
         self, model, prefix, suffix, system, options, single_line,
         blank_line_mode=False,
     ):
-        """Generate one completion through Ollama's chat endpoint."""
+        """Generate one completion through Ollama's chat endpoint.
+
+        Parameters
+        ----------
+        model : str
+            Ollama model name.
+        prefix, suffix : str
+            Code before and after the cursor.
+        system : str
+            System prompt.
+        options : dict
+            Generation options with stop sequences.
+        single_line : bool
+            Whether a one-line completion was asked for.
+        blank_line_mode : bool
+            Whether the cursor starts a fresh statement.
+
+        Returns
+        -------
+        str
+            The answer text, empty when there is none.
+        """
+        # The code goes into a user message that states the completion task.
         messages = [
             {"role": "system", "content": system},
             {
@@ -538,6 +828,7 @@ class OllamaClient:
             stream=False,
             keep_alive=MODEL_KEEP_ALIVE,
         )
+        # Read the content from a response object or a plain dict.
         message = getattr(response, "message", None)
         if message is None and isinstance(response, dict):
             message = response.get("message") or {}
@@ -551,8 +842,18 @@ class OpenAICompatibleCompletionClient:
     """Blocking OpenAI-compatible client for inline completions."""
 
     def __init__(self, base_url, api_key=""):
+        """Build the HTTP client for one endpoint.
+
+        Parameters
+        ----------
+        base_url : str
+            Endpoint root or ``/v1`` URL.
+        api_key : str
+            Bearer token; empty for servers without authentication.
+        """
         self._base_url = str(base_url or "").rstrip("/")
         self._api_key = str(api_key or "")
+        # Send the key as a bearer token only when one is set.
         headers = {}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
@@ -564,6 +865,7 @@ class OpenAICompatibleCompletionClient:
 
     def close(self):
         """Release the underlying HTTP connection pool."""
+        # Best effort at shutdown: a failure is logged, not raised.
         try:
             self._client.close()
         except Exception as error:  # pragma: no cover - best effort
@@ -578,8 +880,76 @@ class OpenAICompatibleCompletionClient:
         options=None,
         single_line=False,
     ):
-        """Generate one completion through `/v1/chat/completions`."""
+        """Generate one completion through `/v1/chat/completions`.
+
+        Parameters
+        ----------
+        model : str
+            Model id on the endpoint.
+        prefix, suffix : str
+            Code before and after the cursor.
+        system : str, optional
+            System prompt override.
+        options : dict, optional
+            ``temperature``, ``num_predict`` and ``stop`` are used.
+        single_line : bool
+            Whether to stop at the first newline.
+
+        Returns
+        -------
+        str
+            The completion text, empty when the server sent none.
+        """
+        # The request body: same prompts as the Ollama chat fallback.
+        payload = self._completion_payload(
+            model, prefix, suffix, system, options, single_line
+        )
+        logger.info(
+            "OpenAI-compatible completion request: base_url=%s model=%s single_line=%s prefix_chars=%d suffix_chars=%d stop=%s",
+            self._base_url,
+            model,
+            single_line,
+            len(prefix or ""),
+            len(suffix or ""),
+            payload.get("stop"),
+        )
+
+        # Send it; an HTTP error status raises for the caller to describe.
+        response = self._client.post(CHAT_COMPLETIONS_PATH, json=payload)
+        response.raise_for_status()
+        content = self._response_text(response.json())
+        logger.info(
+            "OpenAI-compatible completion response received: model=%s chars=%d",
+            model,
+            len(str(content or "")),
+        )
+        return str(content or "")
+
+    @staticmethod
+    def _completion_payload(model, prefix, suffix, system, options,
+                            single_line):
+        """Build the JSON body of one non-streaming completion request.
+
+        Parameters
+        ----------
+        model : str
+            Model id on the endpoint.
+        prefix, suffix : str
+            Code before and after the cursor.
+        system : str or None
+            System prompt override.
+        options : dict or None
+            Ollama-style options; ``num_predict`` maps to ``max_tokens``.
+        single_line : bool
+            Whether to stop at the first newline.
+
+        Returns
+        -------
+        dict
+            The request body.
+        """
         merged_options = dict(options or {})
+        # System and user messages, both aware of a fresh blank line.
         payload = {
             "model": model,
             "messages": [
@@ -602,32 +972,40 @@ class OpenAICompatibleCompletionClient:
             ],
             "stream": False,
         }
+        # Only the options the OpenAI format knows are sent.
         if "temperature" in merged_options:
             payload["temperature"] = merged_options["temperature"]
         if "num_predict" in merged_options:
             payload["max_tokens"] = merged_options["num_predict"]
 
+        # The caller's stop sequences, else the defaults.
         stop = merged_options.get("stop")
         if not stop:
             stop = build_completion_stop_sequences(single_line=single_line)
         if stop:
             payload["stop"] = list(stop)
-        logger.info(
-            "OpenAI-compatible completion request: base_url=%s model=%s single_line=%s prefix_chars=%d suffix_chars=%d stop=%s",
-            self._base_url,
-            model,
-            single_line,
-            len(prefix or ""),
-            len(suffix or ""),
-            payload.get("stop"),
-        )
+        return payload
 
-        response = self._client.post(CHAT_COMPLETIONS_PATH, json=payload)
-        response.raise_for_status()
-        data = response.json()
+    @staticmethod
+    def _response_text(data):
+        """Return the completion text of one chat-completions response.
+
+        Parameters
+        ----------
+        data : dict
+            The decoded JSON response.
+
+        Returns
+        -------
+        str or None
+            The message content; servers that send content as a list of
+            parts have their text parts joined, and servers that answer in
+            the older ``text`` field are read too.
+        """
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         content = message.get("content")
+        # Content given as a list of parts: join their text.
         if isinstance(content, list):
             parts = []
             for item in content:
@@ -636,11 +1014,7 @@ class OpenAICompatibleCompletionClient:
                     if text:
                         parts.append(str(text))
             content = "".join(parts)
+        # No message content: use the completion-style ``text`` field.
         if not content:
             content = choice.get("text", "") or data.get("text", "") or ""
-        logger.info(
-            "OpenAI-compatible completion response received: model=%s chars=%d",
-            model,
-            len(str(content or "")),
-        )
-        return str(content or "")
+        return content

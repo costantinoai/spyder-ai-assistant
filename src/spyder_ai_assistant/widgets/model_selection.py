@@ -27,6 +27,7 @@ def format_model_display(payload, show_provider=True):
     provider are listed; with a single provider it just truncates the model
     name in a narrow dock.
     """
+    # Name, then size details in brackets when the provider reports any.
     provider_label = payload.get("provider_label", "Provider")
     name = payload.get("name", "")
     parameter_size = payload.get("parameter_size", "")
@@ -38,6 +39,7 @@ def format_model_display(payload, show_provider=True):
     if size_gb:
         details.append(f"{size_gb}GB")
     label = f"{name} ({', '.join(details)})" if details else name
+    # The provider prefix comes first, so models group visually.
     if show_provider:
         return f"[{provider_label}] {label}"
     return label
@@ -45,6 +47,7 @@ def format_model_display(payload, show_provider=True):
 
 def format_model_tooltip(payload):
     """Return the detailed tooltip for one provider-aware model entry."""
+    # One "Field: value" line each; missing values read "unknown".
     lines = [
         f"Provider: {payload.get('provider_label', 'unknown')}",
         f"Kind: {payload.get('provider_kind', payload.get('provider_id', 'unknown'))}",
@@ -54,6 +57,7 @@ def format_model_tooltip(payload):
         f"Quantization: {payload.get('quantization', 'unknown') or 'unknown'}",
         f"Size: {payload.get('size_gb', 0) or 0} GB",
     ]
+    # The endpoint only for models that have one (remote profiles).
     if payload.get("endpoint"):
         lines.append(f"Endpoint: {payload.get('endpoint', '')}")
     return "\n".join(lines)
@@ -61,6 +65,8 @@ def format_model_tooltip(payload):
 
 def provider_key(payload):
     """Return the key that groups models served by the same provider setup."""
+    # Kind, profile and provider id together tell two endpoints of the same
+    # kind apart.
     return (
         payload.get("provider_kind", payload.get("provider_id", "")),
         payload.get("profile_id", ""),
@@ -80,12 +86,16 @@ def populate_model_combo(combo, models, show_provider=None, placeholder=""):
     With no models, ``placeholder`` (if given) is added as a single disabled
     row so the control still explains itself.
     """
+    # Copies of the valid payloads; the provider prefix only when needed.
     models = [dict(model) for model in (models or []) if isinstance(model, dict)]
     if show_provider is None:
         show_provider = uses_multiple_providers(models)
+    # Refill silently: the caller selects a model afterwards and only that
+    # selection should reach the combo's listeners.
     combo.blockSignals(True)
     try:
         combo.clear()
+        # Each row: the label, the payload as data, the details as tooltip.
         for payload in models:
             combo.addItem(format_model_display(payload, show_provider), payload)
             combo.setItemData(
@@ -99,6 +109,19 @@ def populate_model_combo(combo, models, show_provider=None, placeholder=""):
 
 
 def _combo_payloads(combo):
+    """Yield ``(index, payload)`` for each combo row that holds a model.
+
+    Parameters
+    ----------
+    combo : QComboBox
+        A model combo filled by ``populate_model_combo``.
+
+    Yields
+    ------
+    tuple
+        The row index and its payload dict; placeholder rows are skipped.
+    """
+    # A placeholder row carries None instead of a payload dict.
     for index in range(combo.count()):
         payload = combo.itemData(index)
         if isinstance(payload, dict):
@@ -118,11 +141,14 @@ def find_model_index(combo, name="", provider_kind="", profile_id="", previous=N
     gone, the fallback is a local or configured model, and with only agents
     listed nothing is chosen (-1) until the person picks one.
     """
+    # 1. The same payload as before the refresh.
     if isinstance(previous, dict):
         for index, payload in _combo_payloads(combo):
             if payload == previous:
                 return index
 
+    # 2. The stored name on the stored provider kind (and profile, for a
+    # compatible endpoint). Without a name this pass matches nothing.
     for index, payload in _combo_payloads(combo):
         if name and payload.get("name") != name:
             continue
@@ -138,6 +164,7 @@ def find_model_index(combo, name="", provider_kind="", profile_id="", previous=N
         if name:
             return index
 
+    # 3. Any model of the stored compatible profile.
     if provider_kind == PROVIDER_KIND_OPENAI_COMPATIBLE and profile_id:
         for index, payload in _combo_payloads(combo):
             if (
@@ -146,11 +173,14 @@ def find_model_index(combo, name="", provider_kind="", profile_id="", previous=N
             ):
                 return index
 
+    # 4. The stored name on any provider.
     if name:
         for index, payload in _combo_payloads(combo):
             if payload.get("name") == name:
                 return index
 
+    # 5. The first model that is not a command-line agent; with only agents
+    # listed, nothing is chosen.
     rows = list(_combo_payloads(combo))
     for index, payload in rows:
         if payload.get("provider_kind") != PROVIDER_KIND_CLI:

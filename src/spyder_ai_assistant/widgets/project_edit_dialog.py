@@ -24,6 +24,18 @@ class ProjectEditDialog(HunkReviewDialog):
     """
 
     def __init__(self, proposal, tokens=None, parent=None):
+        """Build the review of one proposed edit.
+
+        Parameters
+        ----------
+        proposal : dict
+            The resolved edit (see the class docstring).
+        tokens : dict, optional
+            Design tokens for the dialog's look.
+        parent : QWidget, optional
+            The Qt parent.
+        """
+        # Stored before the base class builds the sections, which read it.
         self._proposal = dict(proposal)
         super().__init__(
             title="Proposed Edit",
@@ -50,6 +62,8 @@ class ProjectEditDialog(HunkReviewDialog):
             else "Changes proposed by the assistant. Accepted changes go into "
             "the editor as one undo step; the file is not saved."
         )
+        # The difference, hunk by hunk, with the accept button named for
+        # what accepting does.
         self._show_change(
             self._proposal["before_text"],
             self._proposal["after_text"],
@@ -57,7 +71,13 @@ class ProjectEditDialog(HunkReviewDialog):
         )
 
     def _build_target_section(self, layout):
-        """The file the edit is for: relative to the project, and in full."""
+        """The file the edit is for: relative to the project, and in full.
+
+        Parameters
+        ----------
+        layout : QVBoxLayout
+            The dialog's layout, which receives the group.
+        """
         group = QGroupBox("Target", self)
         form = QFormLayout(group)
         self.file_label = QLabel(self._proposal["relative"])

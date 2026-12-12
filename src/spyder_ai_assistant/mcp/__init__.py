@@ -6,6 +6,8 @@ launch helpers lazy so settings-only imports do not require a Qt environment.
 
 from importlib import import_module
 
+# The settings helpers are plain Python with no Qt import, so they are
+# re-exported eagerly: the preferences page and tests can use them anywhere.
 from spyder_ai_assistant.mcp.settings import (
     DEFAULT_MCP_HOST,
     DEFAULT_MCP_PATH,
@@ -20,6 +22,8 @@ from spyder_ai_assistant.mcp.settings import (
     normalize_mcp_port,
 )
 
+# Public names of the package. The Qt-dependent ones listed here are resolved
+# on first access by the module-level ``__getattr__`` below.
 __all__ = [
     "DEFAULT_MCP_HOST",
     "DEFAULT_MCP_PATH",
@@ -44,7 +48,28 @@ __all__ = [
 
 
 def __getattr__(name):
-    """Resolve Qt-dependent MCP helpers lazily."""
+    """Resolve Qt-dependent MCP helpers lazily.
+
+    Python calls this module-level hook only when ``name`` is not already
+    defined in the package, so the bridge, server and launch modules (which
+    import Qt) load only when one of their names is first asked for.
+
+    Parameters
+    ----------
+    name : str
+        The attribute requested from the package.
+
+    Returns
+    -------
+    object
+        The class, constant or function exported under ``name``.
+
+    Raises
+    ------
+    AttributeError
+        When ``name`` is none of the lazily exported names.
+    """
+    # The bridge and server classes live in the two Qt-backed modules.
     if name in {"SpyderMCPBridge", "SpyderMCPServer"}:
         bridge = import_module("spyder_ai_assistant.mcp.bridge")
         server = import_module("spyder_ai_assistant.mcp.server")
@@ -55,6 +80,8 @@ def __getattr__(name):
         }
         return mapping[name]
 
+    # The client constants and the terminal launcher live in the launch
+    # module, which imports Qt and Spyder to find paths and open a terminal.
     if name in {
         "MCP_CLIENT_CLAUDE",
         "MCP_CLIENT_CODEX",
@@ -75,4 +102,5 @@ def __getattr__(name):
         }
         return mapping[name]
 
+    # Any other name is a genuine missing attribute; fail like a normal module.
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

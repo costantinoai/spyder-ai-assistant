@@ -9,7 +9,15 @@ class AIChatConfigPage(PluginConfigPage):
     """Keep Spyder Preferences aligned with the in-pane settings flow."""
 
     def setup_page(self):
+        """Build the page: a bold title and a note on where settings live.
+
+        Spyder calls this once when the Preferences dialog shows the page.
+        All settings are edited in the chat pane, so the page has no
+        options of its own.
+        """
         layout = QVBoxLayout()
+
+        # The title says where the settings are; the body names the menus.
 
         title = QLabel(
             "<b>AI Chat settings now live in the AI Chat pane.</b>"
@@ -28,6 +36,7 @@ class AIChatConfigPage(PluginConfigPage):
         )
         body.setWordWrap(True)
 
+        # Title above the body, pushed to the top of the page.
         layout.addWidget(title)
         layout.addWidget(body)
         layout.addStretch(1)
