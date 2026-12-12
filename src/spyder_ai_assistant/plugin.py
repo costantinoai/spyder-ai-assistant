@@ -65,7 +65,12 @@ from spyder_ai_assistant.widgets.skill_script_dialog import (
     build_script_refusal,
 )
 from spyder_ai_assistant.utils.context_service import EditorContextService
-from spyder_ai_assistant.utils.project_files import enclosing_git_repo
+from spyder_ai_assistant.utils.project_files import (
+    WalkBudget,
+    enclosing_git_repo,
+    walk_project_files,
+)
+from spyder_ai_assistant.utils.mentions import build_mention_entries
 from spyder_ai_assistant.utils.spyder_plugins import (
     find_open_editor,
     resolve_editor_target,
@@ -182,6 +187,12 @@ class _ManualCompletionShortcutFilter(QObject):
 def _lower_first(text):
     """Return ``text`` with its first letter in lower case, to go mid-sentence."""
     return text[:1].lower() + text[1:]
+
+
+# The "@" list walks the project while the person types: a small budget,
+# so a large tree is cut short instead of making the list wait.
+MENTION_WALK_ENTRIES = 2_000
+MENTION_WALK_SECONDS = 0.3
 
 
 class AIChatPlugin(SpyderDockablePlugin):
@@ -351,6 +362,11 @@ class AIChatPlugin(SpyderDockablePlugin):
         widget.set_skill_services(
             project_path_resolver=self._get_active_project_path,
             executor=self._background_tools,
+        )
+        # @ mentions read files with the read tools' root and reader.
+        widget.set_mention_sources(
+            root_provider=self._resolve_project_tools_root,
+            entries_provider=self._mention_entries,
         )
         self._mcp_server = None
         self._mcp_bridge = SpyderMCPBridge(
@@ -1311,6 +1327,7 @@ class AIChatPlugin(SpyderDockablePlugin):
         self._install_ghost_manager(codeeditor)
         self._install_context_menu_actions(codeeditor)
         self._install_inline_prompt_shortcut(codeeditor)
+        self._install_send_selection_shortcut(codeeditor)
 
     def _on_codeeditor_deleted(self, codeeditor):
         """Drop the AI wiring for an editor Spyder is closing.
@@ -1930,6 +1947,85 @@ class AIChatPlugin(SpyderDockablePlugin):
         shortcut.setContext(Qt.WidgetWithChildrenShortcut)
         shortcut.activated.connect(partial(self._open_inline_prompt, codeeditor))
         codeeditor._ai_chat_inline_prompt_shortcut = shortcut
+
+    # --- @ mentions and sending the selection ---
+
+    def _mention_entries(self):
+        """The "@" list: open files first, then the project's, relative to the root.
+
+        The project walk is the read tools' own, with a small budget because
+        it runs while the person types: a large tree is cut short rather than
+        making the list wait.
+        """
+        root = self._resolve_project_tools_root()
+        if not root:
+            return []
+        current = (self._context_service.get_current_file() or {}).get("filename", "")
+        open_paths = [current] + [
+            item.get("filename", "")
+            for item in self._context_service.get_open_files() or []
+        ]
+        open_files = [
+            relative
+            for relative in (self._relative_to_root(path, root) for path in open_paths)
+            if relative
+        ]
+        budget = WalkBudget(max_entries=MENTION_WALK_ENTRIES, timeout_s=MENTION_WALK_SECONDS)
+        project_files = sorted(
+            relative for relative, _absolute in walk_project_files(root, root, budget)
+        )
+        return build_mention_entries(open_files, project_files)
+
+    @staticmethod
+    def _relative_to_root(path, root):
+        """``path`` relative to ``root``, or "" when it is outside or empty."""
+        if not path:
+            return ""
+        relative = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
+        return "" if relative.startswith("..") else relative
+
+    def _install_send_selection_shortcut(self, codeeditor):
+        """Bind the key that sends the editor selection to the chat, on one editor."""
+        from qtpy.QtWidgets import QShortcut
+        from qtpy.QtGui import QKeySequence
+
+        key_combo = self.get_conf(
+            "send_selection_shortcut",
+            default=ASSISTANT_CONF_DEFAULTS["send_selection_shortcut"],
+        )
+        shortcut = QShortcut(QKeySequence(key_combo), codeeditor)
+        shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(partial(self._send_selection_to_chat, codeeditor))
+        codeeditor._ai_chat_send_selection_shortcut = shortcut
+
+    def _send_selection_to_chat(self, codeeditor):
+        """Mention the selected lines (or the current line) in the chat input.
+
+        The mention is ``@path:start-end``; the lines are read when the
+        message is sent, like any other mention. A file outside the project
+        cannot be mentioned, and the pane says so.
+        """
+        widget = self.get_widget()
+        root = self._resolve_project_tools_root()
+        relative = self._relative_to_root(getattr(codeeditor, "filename", ""), root)
+        if not relative:
+            widget._active_session.display.append_info(
+                "The current file is outside the project, so its lines cannot "
+                "be mentioned in the chat."
+            )
+            return
+        cursor = codeeditor.textCursor()
+        document = codeeditor.document()
+        first = document.findBlock(cursor.selectionStart()).blockNumber() + 1
+        last = document.findBlock(cursor.selectionEnd()).blockNumber() + 1
+        # A selection that ends at the start of a line does not include it.
+        if cursor.hasSelection() and last > first and document.findBlock(
+            cursor.selectionEnd()
+        ).position() == cursor.selectionEnd():
+            last -= 1
+        logger.info("Sending %s lines %d-%d to the chat", relative, first, last)
+        self.switch_to_plugin()
+        widget.insert_mention(f"@{relative}:{first}-{last}")
 
     def _pause_ghost_for_inline_prompt(self, editor):
         """Clear and pause ghost text while the inline prompt is open."""
