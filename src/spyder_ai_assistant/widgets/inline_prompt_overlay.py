@@ -107,14 +107,24 @@ class InlinePromptOverlay(QFrame):
             widget.style().polish(widget)
 
     # --- opening and closing ---------------------------------------------------
-    def open_at_cursor(self):
-        """Show the box under the editor's cursor line and focus its input."""
+    def open_at_cursor(self, position=None):
+        """Show the box under a line and focus its input.
+
+        ``position`` is a Qt position in the document; the box opens under
+        its line. The caller gives the end of the code the instruction
+        applies to, so that code stays in view; without it, the cursor's line.
+        """
         width = min(_MAX_WIDTH, max(self._editor.width() - 2 * _MARGIN, 200))
         self.setFixedWidth(width)
         self.adjustSize()
         # cursorRect is in viewport coordinates; the overlay is a child of
         # the editor, whose viewport sits inside its frame and margins.
-        rect = self._editor.cursorRect()
+        if position is None:
+            rect = self._editor.cursorRect()
+        else:
+            anchor = self._editor.textCursor()
+            anchor.setPosition(position)
+            rect = self._editor.cursorRect(anchor)
         viewport = self._editor.viewport().geometry()
         x = min(viewport.x() + rect.left(), self._editor.width() - width - _MARGIN)
         y = viewport.y() + rect.bottom() + _MARGIN
@@ -143,7 +153,19 @@ class InlinePromptOverlay(QFrame):
         """Keys of the input: Enter sends; Esc cancels a running request,
         else closes the box. Both are stopped here so the editor never sees
         them."""
-        if watched is not self.input or event.type() != QEvent.KeyPress:
+        if watched is not self.input:
+            return super().eventFilter(watched, event)
+        # A shortcut on the editor or the window (Spyder has its own on Esc)
+        # takes a key before the focused box sees it, unless the box claims
+        # the key first: accepting ShortcutOverride does that.
+        if event.type() == QEvent.ShortcutOverride and event.key() in (
+            Qt.Key_Return,
+            Qt.Key_Enter,
+            Qt.Key_Escape,
+        ):
+            event.accept()
+            return True
+        if event.type() != QEvent.KeyPress:
             return super().eventFilter(watched, event)
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
             self._submit()
