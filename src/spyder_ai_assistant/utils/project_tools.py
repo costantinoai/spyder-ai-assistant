@@ -515,3 +515,21 @@ class ProjectToolsService:
                 raise ValueError("The project root is not a git repository.")
             raise ValueError(f"git failed: {message[:max_chars] or code}")
         return output[:max_chars], truncated
+
+
+def git_toplevel(folder):
+    """Return the root of the git repository holding ``folder``, or "".
+
+    "" when ``folder`` is empty, not in a repository, or git is missing:
+    the caller then has no repository to offer, which is an answer, not an
+    error. Uses the git tools' own bounded runner.
+    """
+    if not folder or not os.path.isdir(folder):
+        return ""
+    try:
+        output, _truncated = ProjectToolsService._run_git(
+            folder, ["rev-parse", "--show-toplevel"]
+        )
+    except ValueError:
+        return ""
+    return os.path.realpath(output.strip()) if output.strip() else ""

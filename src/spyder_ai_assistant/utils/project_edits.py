@@ -46,7 +46,8 @@ def locate_edit_target(root, relative_path, max_bytes=MAX_FILE_BYTES):
     """
     if not root:
         raise ProjectEditError(
-            "No project is open in Spyder, so there is no folder edits could apply to."
+            "Edits need an open Spyder project, or a current file inside a git "
+            "repository; neither is open, so there is nothing edits could apply to."
         )
     candidate = relative_path.strip() if isinstance(relative_path, str) else ""
     if not candidate:
@@ -65,7 +66,9 @@ def locate_edit_target(root, relative_path, max_bytes=MAX_FILE_BYTES):
     # person's code: a file there can run on the next commit or import. The
     # folders are the ones the read tools never list (SKIP_DIRS), checked on
     # the resolved path so a link cannot hide them.
-    hidden = [part for part in relative.split(os.sep) if part in SKIP_DIRS]
+    # Compared case-folded: on macOS and Windows ".GIT" is ".git".
+    skipped = {name.casefold() for name in SKIP_DIRS}
+    hidden = [part for part in relative.split(os.sep) if part.casefold() in skipped]
     if hidden:
         raise ProjectEditError(
             f"{relative} is inside {hidden[0]!r}, which edits may not touch. "

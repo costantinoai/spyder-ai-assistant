@@ -76,6 +76,7 @@ from spyder_ai_assistant.utils.project_edits import (
     resolve_project_edit,
 )
 from spyder_ai_assistant.utils.project_tools import (
+    git_toplevel,
     ProjectToolsService,
     dispatch_chat_tool_request,
 )
@@ -505,14 +506,24 @@ class AIChatPlugin(SpyderDockablePlugin):
         )
         return self._mcp_server.start(block=False)
 
+    def _open_project_and_file(self):
+        """Return ``(project_root, current_filename)``, each "" when absent.
+
+        What Spyder has open, read once for the two roots below: the read
+        tools' and the edits', which differ only in their fallback.
+        """
+        project = self._context_service.get_project_tree() or {}
+        current = self._context_service.get_current_file() or {}
+        return (
+            str(project.get("project_path", "") or ""),
+            str(current.get("filename", "") or current.get("file", "") or ""),
+        )
+
     def _resolve_project_tools_root(self):
         """Project root for file/git tools: active project, else file folder."""
-        project = self._context_service.get_project_tree() or {}
-        root = str(project.get("project_path", "") or "")
+        root, filename = self._open_project_and_file()
         if root:
             return root
-        current = self._context_service.get_current_file() or {}
-        filename = str(current.get("filename", "") or current.get("file", "") or "")
         return os.path.dirname(filename) if filename else ""
 
     def _execute_chat_tool_request(self, request, on_result):
@@ -614,7 +625,7 @@ class AIChatPlugin(SpyderDockablePlugin):
             )
             return False
 
-        root = self._resolve_project_tools_root()
+        root = self._resolve_project_edit_root()
         try:
             proposal = resolve_project_edit(
                 root, (request or {}).get("args") or {}, self._read_project_edit_text
@@ -638,6 +649,19 @@ class AIChatPlugin(SpyderDockablePlugin):
             0, partial(self._confirm_project_edit, proposal, root, on_result)
         )
         return True
+
+    def _resolve_project_edit_root(self):
+        """The folder edits may reach: the open project, else the file's repo.
+
+        Narrower than the read tools' root on purpose (the user's decision of
+        2026-12-12). Reading falls back to the current file's folder, which
+        can be the home folder; edits fall back only to the git repository
+        that holds the current file, and to nothing when there is none.
+        """
+        root, filename = self._open_project_and_file()
+        if root:
+            return root
+        return git_toplevel(os.path.dirname(filename)) if filename else ""
 
     def _read_project_edit_text(self, absolute):
         """Return the text a proposed edit is made against.
