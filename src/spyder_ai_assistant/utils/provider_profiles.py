@@ -29,6 +29,7 @@ def make_provider_profile(
     provider_kind=PROVIDER_KIND_OPENAI_COMPATIBLE,
     base_url="",
     api_key="",
+    custom_headers="",
     enabled=True,
 ):
     """Return one normalized provider-profile record.
@@ -45,6 +46,9 @@ def make_provider_profile(
         Endpoint root or ``/v1`` URL.
     api_key : str
         API key, kept as typed (only converted to text).
+    custom_headers : str
+        Extra request headers, one ``Name: value`` pair per line; blank
+        lines and invalid pairs are dropped by ``parse_custom_headers``.
     enabled : bool
         Whether the profile takes part in discovery.
 
@@ -71,6 +75,9 @@ def make_provider_profile(
         "provider_kind": provider_kind,
         "base_url": str(base_url or "").strip(),
         "api_key": str(api_key or ""),
+        # Kept as typed so the edit form shows exactly what was saved; the
+        # providers parse it with ``parse_custom_headers`` on every use.
+        "custom_headers": str(custom_headers or ""),
         "enabled": bool(enabled),
     }
 
@@ -117,6 +124,7 @@ def normalize_provider_profiles(raw_profiles, legacy_base_url="", legacy_api_key
             ),
             base_url=raw_profile.get("base_url", ""),
             api_key=raw_profile.get("api_key", ""),
+            custom_headers=raw_profile.get("custom_headers", ""),
             enabled=raw_profile.get("enabled", True),
         )
         # Ids must be unique because the worker dispatches on them: a
@@ -374,6 +382,153 @@ def describe_base_url_problem(base_url):
             "Enter the endpoint root or its /v1 URL; the request path is added for you"
         )
     return ""
+
+
+# Placeholder a custom-header value can use to send the profile's API key
+# in a header of the endpoint's choosing (``x-api-key`` and friends), while
+# the key itself stays in the masked API Key field.
+API_KEY_PLACEHOLDER = "{APIKEY}"
+
+
+def resolve_header_placeholders(headers, api_key):
+    """Replace the ``{APIKEY}`` placeholder in custom-header values.
+
+    Parameters
+    ----------
+    headers : dict
+        Parsed header mapping; copied, never modified.
+    api_key : str
+        The profile's API key. Without one the values pass through
+        unchanged, so a leftover placeholder is visible in failures rather
+        than silently emptied.
+
+    Returns
+    -------
+    dict
+        The headers with every ``{APIKEY}`` occurrence in a value replaced
+        by the API key.
+    """
+    key = str(api_key or "")
+    if not key or not headers:
+        return dict(headers or {})
+    return {
+        name: str(value).replace(API_KEY_PLACEHOLDER, key)
+        for name, value in headers.items()
+    }
+
+
+def parse_custom_headers(text):
+    """Parse the custom-header field into a header dictionary.
+
+    The field holds one ``Name: value`` pair per line. Blank lines and
+    lines without a colon are skipped so a half-typed entry never breaks a
+    request; the name is matched case-insensitively against the reserved
+    headers the client sets itself, because HTTP header names are not case
+    sensitive and duplicates would make requests ambiguous.
+
+    Parameters
+    ----------
+    text : str or dict or None
+        The field as stored (``Name: value`` lines), an already parsed
+        mapping, or nothing.
+
+    Returns
+    -------
+    dict
+        The usable headers; empty when the field holds none.
+    """
+    # An already parsed mapping is cleaned in place: keep only string keys
+    # and values, so a malformed config entry cannot reach httpx.
+    if isinstance(text, dict):
+        return {
+            str(name).strip(): str(value)
+            for name, value in text.items()
+            if str(name).strip() and _is_sendable_header(str(name))
+        }
+
+    headers = {}
+    for line in str(text or "").splitlines():
+        # Split on the first colon only; the value may contain colons.
+        name, separator, value = line.partition(":")
+        if not separator:
+            continue
+        name = name.strip()
+        value = value.strip()
+        # Skip a blank or reserved name rather than failing the request.
+        if not name or not _is_sendable_header(name):
+            continue
+        headers[name] = value
+    return headers
+
+
+def describe_custom_headers_problem(text):
+    """Return a short hint for unusable custom-header lines, or "" when fine.
+
+    Parameters
+    ----------
+    text : str
+        The field as typed in the dialog.
+
+    Returns
+    -------
+    str
+        A hint naming the first problem line, or "" when every non-blank
+        line is a usable ``Name: value`` pair.
+    """
+    for number, line in enumerate(str(text or "").splitlines(), start=1):
+        # Blank lines are simply ignored by the parser, so they are not a
+        # problem here either.
+        if not line.strip():
+            continue
+        name, separator, _value = line.partition(":")
+        if not separator:
+            return f"Header on line {number} needs a colon: Name: value"
+        name = name.strip()
+        if not name:
+            return f"Header on line {number} has no name before the colon"
+        # The client sends Authorization itself; a second one would make
+        # the request ambiguous.
+        if not _is_sendable_header(name):
+            return (
+                f"Header on line {number}: '{name}' is set by the plugin "
+                "itself and cannot be overridden"
+            )
+    return ""
+
+
+def _is_sendable_header(name):
+    """Return whether a header name may be sent from the custom-header field.
+
+    HTTP token characters follow RFC 7230; control characters, spaces and
+    non-ASCII names are rejected so httpx never raises on them later. The
+    ``Authorization`` header is reserved because the client sets it from
+    the profile's API key, and duplicate headers would make requests
+    ambiguous.
+
+    Parameters
+    ----------
+    name : str
+        The header name as typed.
+
+    Returns
+    -------
+    bool
+        True when the name is a valid, non-reserved token.
+    """
+    text = str(name or "").strip()
+    if not text or text.lower() == "authorization":
+        return False
+    # Every character must be a visible ASCII token character (RFC 7230).
+    return all(
+        character in _HEADER_TOKEN_CHARS for character in text
+    )
+
+
+# RFC 7230 token characters, minus the separators handled by partition().
+_HEADER_TOKEN_CHARS = frozenset(
+    "!#$%&'*+-.^_`|~0123456789"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
 
 
 def describe_api_key_problem(base_url, api_key):

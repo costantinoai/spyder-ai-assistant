@@ -240,8 +240,9 @@ Ready-made commands to connect Claude Code and Codex, and a configuration for Op
 | Name | Shown next to the models of this profile |
 | Base URL | The endpoint root or its `/v1` URL. The request path is added for you, so the form warns you if the URL already ends in `/models` or a chat path. |
 | API Key | The form warns you when a remote endpoint has no key. Servers on your own computer usually need none. |
+| Custom Headers | Extra HTTP headers sent with every request to this endpoint, one `Name: value` pair per line (for example `API-Version: 2024-11`). Lines without a colon are ignored, and `Authorization` cannot be set here because the API key already uses it. A value may contain `{APIKEY}`, which is replaced with the profile's API Key at request time — use `x-api-key: {APIKEY}` for endpoints that want the key in their own header, keeping it in the masked field instead of plain text here. |
 
-**Test connection** checks the endpoint you are editing and reports how many models it returned, or why it failed. The dialog stays usable while the test runs.
+**Test connection** checks the endpoint you are editing — with its custom headers — and reports how many models it returned, or why it failed. The dialog stays usable while the test runs.
 
 If one profile fails, the others stay usable. The chat's status line then reads, for example, `Ready (1 provider issue)`.
 
@@ -260,7 +261,7 @@ If one profile fails, the others stay usable. The chat's status line then reads,
 
 Spyder keeps the plugin's settings in the `[ai_chat]` section of `plugins/ai_chat/spyder.ini`, inside Spyder's configuration folder (on Linux, `~/.config/spyder-py3/`). Edit it only while Spyder is closed.
 
-**API keys of provider profiles are stored there in plain text**, inside the `provider_profiles` value. Anyone who can read your configuration folder can read them.
+**API keys and custom headers of provider profiles are stored there in plain text**, inside the `provider_profiles` value. Anyone who can read your configuration folder can read them.
 
 Other files the plugin writes:
 

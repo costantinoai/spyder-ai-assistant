@@ -13,6 +13,7 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -24,6 +25,7 @@ from spyder_ai_assistant.utils.provider_profiles import (
     compatible_api_url,
     describe_api_key_problem,
     describe_base_url_problem,
+    describe_custom_headers_problem,
     make_provider_profile,
 )
 
@@ -163,6 +165,13 @@ class ProviderProfilesDialog(QDialog):
         self.api_key_edit = QLineEdit(self)
         self.api_key_edit.setEchoMode(QLineEdit.Password)
         self.api_key_edit.textChanged.connect(self._store_current_profile)
+        # One ``Name: value`` pair per line; sent with every request the
+        # profile makes. A multi-line box because a header set is easier to
+        # paste and read as lines than as one long string.
+        self.custom_headers_edit = QPlainTextEdit(self)
+        self.custom_headers_edit.setPlaceholderText("Name: value")
+        self.custom_headers_edit.setFixedHeight(64)
+        self.custom_headers_edit.textChanged.connect(self._store_current_profile)
         # Read-only diagnostics from the last model refresh, selectable to copy.
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
@@ -177,6 +186,9 @@ class ProviderProfilesDialog(QDialog):
         self.api_key_note_label = QLabel(form_group)
         self.api_key_note_label.setWordWrap(True)
         self.api_key_note_label.setVisible(False)
+        self.headers_note_label = QLabel(form_group)
+        self.headers_note_label.setWordWrap(True)
+        self.headers_note_label.setVisible(False)
 
         # "Test connection" answers the question the diagnostics row cannot:
         # whether the endpoint being edited right now actually responds.
@@ -196,6 +208,8 @@ class ProviderProfilesDialog(QDialog):
         form.addRow("", self.base_url_note_label)
         form.addRow("API Key", self.api_key_edit)
         form.addRow("", self.api_key_note_label)
+        form.addRow("Custom Headers", self.custom_headers_edit)
+        form.addRow("", self.headers_note_label)
         form.addRow("Diagnostics", self.status_label)
         form.addRow("", test_row)
         form.addRow("Test result", self.test_result_label)
@@ -233,7 +247,7 @@ class ProviderProfilesDialog(QDialog):
             self.table.selectRow(0)
         self._on_selection_changed()
 
-    def add_profile(self, *, label, base_url, api_key="", enabled=True):
+    def add_profile(self, *, label, base_url, api_key="", custom_headers="", enabled=True):
         """Create one profile programmatically and select it."""
         # Build a normalized profile with a fresh id, then show it selected.
         profile = make_provider_profile(
@@ -241,6 +255,7 @@ class ProviderProfilesDialog(QDialog):
             provider_kind=PROVIDER_KIND_OPENAI_COMPATIBLE,
             base_url=base_url,
             api_key=api_key,
+            custom_headers=custom_headers,
             enabled=enabled,
         )
         self._profiles.append(profile)
@@ -260,7 +275,7 @@ class ProviderProfilesDialog(QDialog):
         return False
 
     def update_selected_profile(
-        self, *, label=None, base_url=None, api_key=None, enabled=None
+        self, *, label=None, base_url=None, api_key=None, custom_headers=None, enabled=None
     ):
         """Update the currently selected profile programmatically."""
         # Nothing to update without a selected profile.
@@ -275,6 +290,8 @@ class ProviderProfilesDialog(QDialog):
             self.base_url_edit.setText(base_url)
         if api_key is not None:
             self.api_key_edit.setText(api_key)
+        if custom_headers is not None:
+            self.custom_headers_edit.setPlainText(custom_headers)
         if enabled is not None:
             self.enabled_checkbox.setChecked(bool(enabled))
         self._store_current_profile()
@@ -324,6 +341,7 @@ class ProviderProfilesDialog(QDialog):
                 self.name_edit.clear()
                 self.base_url_edit.clear()
                 self.api_key_edit.clear()
+                self.custom_headers_edit.clear()
                 self.status_label.setText("No profile selected.")
                 self.test_result_label.setText("")
                 self._refresh_validation_notes()
@@ -335,6 +353,9 @@ class ProviderProfilesDialog(QDialog):
             self.name_edit.setText(profile.get("label", ""))
             self.base_url_edit.setText(profile.get("base_url", ""))
             self.api_key_edit.setText(profile.get("api_key", ""))
+            self.custom_headers_edit.setPlainText(
+                str(profile.get("custom_headers", "") or "")
+            )
             # The last diagnostics for this profile, or a note that none exist.
             if diagnostic:
                 self.status_label.setText(
@@ -363,7 +384,7 @@ class ProviderProfilesDialog(QDialog):
         super().done(result)
 
     def _refresh_validation_notes(self, *_args):
-        """Show or hide the Base URL and API key notes for the current form."""
+        """Show or hide the field notes for the current form values."""
         # The URL note: a missing scheme, host or similar mistake.
         base_url = self.base_url_edit.text().strip()
         url_problem = describe_base_url_problem(base_url)
@@ -374,6 +395,13 @@ class ProviderProfilesDialog(QDialog):
         key_problem = describe_api_key_problem(base_url, self.api_key_edit.text())
         self.api_key_note_label.setText(key_problem)
         self.api_key_note_label.setVisible(bool(key_problem))
+
+        # The header note: a line without a colon or a reserved name. Only
+        # flagged while typing; the parser drops bad lines at send time.
+        headers_text = self.custom_headers_edit.toPlainText()
+        headers_problem = describe_custom_headers_problem(headers_text)
+        self.headers_note_label.setText(headers_problem)
+        self.headers_note_label.setVisible(bool(headers_problem))
 
         # Nothing to probe without an endpoint, nothing to probe with when
         # the dialog was opened without a tester, and no point probing a
@@ -468,6 +496,8 @@ class ProviderProfilesDialog(QDialog):
         profile["label"] = self.name_edit.text().strip() or "Compatible endpoint"
         profile["base_url"] = self.base_url_edit.text().strip()
         profile["api_key"] = self.api_key_edit.text()
+        # Kept as typed; the providers parse and validate it on every use.
+        profile["custom_headers"] = self.custom_headers_edit.toPlainText()
         # Refresh the notes and the table row, keeping the row selected.
         self._refresh_validation_notes()
         self._populate_rows()
@@ -503,6 +533,7 @@ class ProviderProfilesDialog(QDialog):
                 ),
                 base_url=source.get("base_url", ""),
                 api_key=source.get("api_key", ""),
+                custom_headers=source.get("custom_headers", ""),
                 enabled=source.get("enabled", True),
             )
         )

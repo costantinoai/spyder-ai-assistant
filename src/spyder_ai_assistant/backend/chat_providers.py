@@ -41,6 +41,8 @@ from spyder_ai_assistant.utils.provider_profiles import (
     PROVIDER_KIND_OPENAI_COMPATIBLE,
     build_profile_provider_id,
     normalize_provider_profiles,
+    parse_custom_headers,
+    resolve_header_placeholders,
 )
 
 logger = logging.getLogger(__name__)
@@ -152,6 +154,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         provider_label=None,
         profile_id="",
         enabled=True,
+        custom_headers="",
     ):
         """Store the endpoint settings; the HTTP client is built on use.
 
@@ -169,9 +172,16 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
             Id of the profile this provider was built from.
         enabled : bool
             Whether the profile is switched on.
+        custom_headers : str or dict
+            Extra request headers: ``Name: value`` lines as edited in the
+            profiles dialog, or an already parsed mapping. The client sets
+            them on every request; ``Authorization`` is reserved for the
+            API key and cannot be overridden here.
         """
         self._base_url = (base_url or "").rstrip("/")
         self._api_key = api_key or ""
+        # Parsed once so a malformed line can never break client creation.
+        self._custom_headers = parse_custom_headers(custom_headers)
         self.provider_id = provider_id or self.provider_id
         self.provider_label = provider_label or self.provider_label
         self.profile_id = str(profile_id or "").strip()
@@ -182,8 +192,11 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
     def _get_client(self):
         """Construct on use so one invalid profile cannot break the registry."""
         if self._client is None:
-            # Send the key as a bearer token only when one is set.
-            headers = {}
+            # The custom headers first, with ``{APIKEY}`` in a value
+            # replaced by the profile's key; then the key as a bearer token
+            # only when one is set: Authorization is reserved, so the key
+            # always wins over anything typed in the header field.
+            headers = resolve_header_placeholders(self._custom_headers, self._api_key)
             if self._api_key:
                 headers["Authorization"] = f"Bearer {self._api_key}"
             self._client = httpx.Client(
@@ -419,6 +432,8 @@ def probe_compatible_profile(profile):
             api_key=profile.get("api_key", ""),
             profile_id=result["profile_id"],
             enabled=True,
+            # Probe with the same headers the real requests will carry.
+            custom_headers=profile.get("custom_headers", ""),
         )
         models = provider.list_models()
     except Exception as error:
@@ -725,5 +740,6 @@ class ChatProviderRegistry:
                 or DEFAULT_COMPATIBLE_PROFILE_LABEL,
                 profile_id=profile.get("profile_id", ""),
                 enabled=profile.get("enabled", True),
+                custom_headers=profile.get("custom_headers", ""),
             )
         return providers
