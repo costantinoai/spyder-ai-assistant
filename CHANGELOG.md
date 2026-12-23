@@ -14,6 +14,10 @@ release lists what was added, changed, fixed or removed, as a user sees it.
 
 ### Fixed
 
+- Saving a provider profile no longer writes its API key to the plugin log
+  (`spyder-ai-assistant.log` in Spyder's configuration folder). Earlier
+  releases did: delete that file and its numbered copies, and replace the key
+  if you have shared the log.
 - An API key pasted with a space or line break around it now works. Before,
   every request failed and the error wrote the key to the plugin log.
 
