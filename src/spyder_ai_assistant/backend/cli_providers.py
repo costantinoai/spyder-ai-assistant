@@ -24,12 +24,14 @@ ends the process.
 from __future__ import annotations
 
 import glob
+import io
 import json
 import logging
 import os
 import shutil
 import subprocess
 import tempfile
+from typing import cast
 
 from spyder_ai_assistant.backend.provider_base import (
     BaseChatProvider,
@@ -267,12 +269,17 @@ class CliChatProvider(BaseChatProvider):
             )
             usage = {}
             try:
+                # ``text=True`` with both pipes means they are always text
+                # streams; the narrowing only silences the type checker.
+                stdin = cast("io.TextIOBase", process.stdin)
+                stdout = cast("io.TextIOBase", process.stdout)
+                stderr = cast("io.TextIOBase", process.stderr)
                 # Send the conversation and close stdin so the agent starts.
-                process.stdin.write(self._stdin(system, transcript))
-                process.stdin.close()
+                stdin.write(self._stdin(system, transcript))
+                stdin.close()
                 # Read the answer line by line; an error event stops the
                 # turn, and the last usage reported is kept.
-                for line in process.stdout:
+                for line in stdout:
                     text, line_usage, error = self._parse(line)
                     if error:
                         raise RuntimeError(f"{self.provider_label}: {error}")
@@ -282,7 +289,7 @@ class CliChatProvider(BaseChatProvider):
                 # A failing exit shows the end of the error output.
                 code = process.wait()
                 if code != 0:
-                    tail = process.stderr.read()[-STDERR_TAIL_CHARS:].strip()
+                    tail = stderr.read()[-STDERR_TAIL_CHARS:].strip()
                     raise RuntimeError(
                         f"{self.provider_label} exited with code {code}"
                         + (f": {tail}" if tail else "")
