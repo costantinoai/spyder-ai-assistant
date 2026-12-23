@@ -171,6 +171,8 @@ class ProviderProfilesDialog(QDialog):
         self.custom_headers_edit = QPlainTextEdit(self)
         self.custom_headers_edit.setPlaceholderText("Name: value")
         self.custom_headers_edit.setFixedHeight(64)
+        # Tab moves on to the next field, as in the rest of the form.
+        self.custom_headers_edit.setTabChangesFocus(True)
         self.custom_headers_edit.textChanged.connect(self._store_current_profile)
         # Read-only diagnostics from the last model refresh, selectable to copy.
         self.status_label = QLabel("")
@@ -247,7 +249,9 @@ class ProviderProfilesDialog(QDialog):
             self.table.selectRow(0)
         self._on_selection_changed()
 
-    def add_profile(self, *, label, base_url, api_key="", custom_headers="", enabled=True):
+    def add_profile(
+        self, *, label, base_url, api_key="", custom_headers="", enabled=True
+    ):
         """Create one profile programmatically and select it."""
         # Build a normalized profile with a fresh id, then show it selected.
         profile = make_provider_profile(
@@ -275,7 +279,13 @@ class ProviderProfilesDialog(QDialog):
         return False
 
     def update_selected_profile(
-        self, *, label=None, base_url=None, api_key=None, custom_headers=None, enabled=None
+        self,
+        *,
+        label=None,
+        base_url=None,
+        api_key=None,
+        custom_headers=None,
+        enabled=None,
     ):
         """Update the currently selected profile programmatically."""
         # Nothing to update without a selected profile.
@@ -396,8 +406,8 @@ class ProviderProfilesDialog(QDialog):
         self.api_key_note_label.setText(key_problem)
         self.api_key_note_label.setVisible(bool(key_problem))
 
-        # The header note: a line without a colon or a reserved name. Only
-        # flagged while typing; the parser drops bad lines at send time.
+        # The header note: the first line that cannot be sent. Only flagged
+        # while typing; the parser drops such lines at send time.
         headers_text = self.custom_headers_edit.toPlainText()
         headers_problem = describe_custom_headers_problem(headers_text)
         self.headers_note_label.setText(headers_problem)
