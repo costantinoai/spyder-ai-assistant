@@ -120,6 +120,29 @@ from spyder_ai_assistant.widgets.ghost_text import (
 
 logger = logging.getLogger(__name__)
 
+# Settings that hold API keys (the profiles also hold custom headers, which
+# may carry one). Their values never go to the log.
+_SECRET_SETTINGS = frozenset({"provider_profiles", "openai_compatible_api_key"})
+
+
+def _loggable_setting(key, value):
+    """Return a setting's value as it may appear in the log.
+
+    Parameters
+    ----------
+    key : str
+        Option name.
+    value : object
+        Its value.
+
+    Returns
+    -------
+    str
+        The value's ``repr``, or ``<hidden>`` for a setting that can hold
+        an API key.
+    """
+    return "<hidden>" if key in _SECRET_SETTINGS else repr(value)
+
 
 def _resolve_codeeditor_context_menu(codeeditor, editor_plugin, menu_id):
     """Return the context menu and the widget that should own its actions.
@@ -537,13 +560,17 @@ class AIChatPlugin(SpyderDockablePlugin):
                 provider.set_conf(key, value)
             except Exception as error:
                 logger.warning(
-                    "Could not push completion setting %s=%r to the provider: %s",
+                    "Could not push completion setting %s=%s to the provider: %s",
                     key,
-                    value,
-                    error,
+                    _loggable_setting(key, value),
+                    # The error may quote the value it was given.
+                    type(error).__name__ if key in _SECRET_SETTINGS else error,
                 )
                 continue
-            changed.append(f"{key}: {current!r} -> {value!r}")
+            changed.append(
+                f"{key}: {_loggable_setting(key, current)} -> "
+                f"{_loggable_setting(key, value)}"
+            )
             synced = True
         logger.info(
             "Completion provider settings sync: %s",

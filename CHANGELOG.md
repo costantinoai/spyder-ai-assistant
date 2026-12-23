@@ -3,6 +3,24 @@
 All notable changes to spyder-ai-assistant. Newest release first. Each
 release lists what was added, changed, fixed or removed, as a user sees it.
 
+## 0.9.2 - 2026-12-23
+
+### Added
+
+- Provider profiles have a **Custom Headers** field: extra HTTP headers, one
+  `Name: value` pair per line, sent with every chat, completion and
+  connection-test request. `{APIKEY}` in a value is replaced with the
+  profile's API key, for endpoints that want the key in their own header.
+
+### Fixed
+
+- Saving a provider profile no longer writes its API key to the plugin log
+  (`spyder-ai-assistant.log` in Spyder's configuration folder). Earlier
+  releases did: delete that file and its numbered copies, and replace the key
+  if you have shared the log.
+- An API key pasted with a space or line break around it now works. Before,
+  every request failed and the error wrote the key to the plugin log.
+
 ## 0.9.1 - 2026-12-12
 
 ### Changed

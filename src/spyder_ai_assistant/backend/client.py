@@ -15,6 +15,7 @@ import httpx
 from spyder_ai_assistant.utils.constants import DEFAULT_OLLAMA_HOST
 from spyder_ai_assistant.utils.provider_profiles import (
     CHAT_COMPLETIONS_PATH,
+    build_request_headers,
     compatible_api_url,
 )
 from ollama import Client
@@ -853,7 +854,7 @@ class OllamaClient:
 class OpenAICompatibleCompletionClient:
     """Blocking OpenAI-compatible client for inline completions."""
 
-    def __init__(self, base_url, api_key=""):
+    def __init__(self, base_url, api_key="", custom_headers=""):
         """Build the HTTP client for one endpoint.
 
         Parameters
@@ -862,16 +863,15 @@ class OpenAICompatibleCompletionClient:
             Endpoint root or ``/v1`` URL.
         api_key : str
             Bearer token; empty for servers without authentication.
+        custom_headers : str or dict
+            Extra request headers: ``Name: value`` lines as edited in the
+            profiles dialog, or an already parsed mapping. See
+            ``build_request_headers`` for how they combine with the key.
         """
         self._base_url = str(base_url or "").rstrip("/")
-        self._api_key = str(api_key or "")
-        # Send the key as a bearer token only when one is set.
-        headers = {}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
         self._client = httpx.Client(
             base_url=compatible_api_url(self._base_url),
-            headers=headers,
+            headers=build_request_headers(custom_headers, api_key),
             timeout=30.0,
         )
 

@@ -626,6 +626,8 @@ def _compatible_backend_settings(profiles, profile_id):
         "profile_id": profile_id,
         "endpoint": endpoint,
         "api_key": str(preferred.get("api_key", "") or ""),
+        # Passed through to the completion client as ``Name: value`` lines.
+        "custom_headers": str(preferred.get("custom_headers", "") or ""),
         "cache_id": _build_completion_backend_cache_id(
             PROVIDER_KIND_OPENAI_COMPATIBLE,
             endpoint,
@@ -1361,9 +1363,14 @@ class CompletionWorker(QObject):
         try:
             # Separate the routing entries the provider packed into the
             # options from the generation options the model gets.
-            client_options, single_line, provider_kind, endpoint, api_key = (
-                self._split_request_options(options)
-            )
+            (
+                client_options,
+                single_line,
+                provider_kind,
+                endpoint,
+                api_key,
+                custom_headers,
+            ) = self._split_request_options(options)
             logger.info(
                 "Completion worker starting req_id=%d provider=%s endpoint=%s "
                 "model=%s single_line=%s prefix_chars=%d suffix_chars=%d "
@@ -1378,7 +1385,9 @@ class CompletionWorker(QObject):
                 client_options.get("temperature"),
                 client_options.get("num_predict"),
             )
-            client = self._get_client(provider_kind, endpoint, api_key)
+            client = self._get_client(
+                provider_kind, endpoint, api_key, custom_headers
+            )
 
             # Call the Ollama FIM API (blocking, but we're on a worker thread)
             raw_text = client.generate_completion(
@@ -1412,7 +1421,8 @@ class CompletionWorker(QObject):
         -------
         tuple
             ``(client_options, single_line, provider_kind, endpoint,
-            api_key)``; endpoint and key default to the worker's settings.
+            api_key, custom_headers)``; endpoint, key and headers default
+            to the worker's settings.
         """
         client_options = dict(options or {})
         single_line = bool(client_options.pop("_single_line", False))
@@ -1431,7 +1441,21 @@ class CompletionWorker(QObject):
             )
             or ""
         )
-        return client_options, single_line, provider_kind, endpoint, api_key
+        custom_headers = str(
+            client_options.pop(
+                "_provider_custom_headers",
+                self._backend_settings.get("custom_headers", ""),
+            )
+            or ""
+        )
+        return (
+            client_options,
+            single_line,
+            provider_kind,
+            endpoint,
+            api_key,
+            custom_headers,
+        )
 
     def _emit_cleaned_completion(self, req_id, raw_text, prefix, suffix):
         """Clean a raw model answer and emit it for ghost display.
@@ -1501,6 +1525,7 @@ class CompletionWorker(QObject):
                 provider_kind,
                 settings.get("endpoint", ""),
                 settings.get("api_key", ""),
+                settings.get("custom_headers", ""),
             )
             elapsed = client.warm_up(model)
         except Exception as error:
@@ -1530,12 +1555,15 @@ class CompletionWorker(QObject):
         self._client = None
         self._client_signature = None
 
-    def _get_client(self, provider_kind, endpoint, api_key):
+    def _get_client(self, provider_kind, endpoint, api_key, custom_headers=""):
         """Return a backend client matching the requested endpoint."""
+        # The headers are part of the signature so an edited header field
+        # rebuilds the client instead of reusing the old one.
         signature = (
             str(provider_kind or PROVIDER_KIND_OLLAMA),
             str(endpoint or ""),
             str(api_key or ""),
+            str(custom_headers or ""),
         )
         if self._client is not None and self._client_signature == signature:
             logger.debug(
@@ -1550,6 +1578,7 @@ class CompletionWorker(QObject):
             self._client = OpenAICompatibleCompletionClient(
                 base_url=endpoint,
                 api_key=api_key,
+                custom_headers=custom_headers,
             )
         else:
             self._client = OllamaClient(host=endpoint or DEFAULT_OLLAMA_HOST)
@@ -2593,6 +2622,8 @@ class AIChatCompletionProvider(SpyderCompletionProvider):
             "_provider_kind": backend_settings["provider_kind"],
             "_provider_endpoint": backend_settings["endpoint"],
             "_provider_api_key": backend_settings["api_key"],
+            # Extra request headers of the profile, as ``Name: value`` lines.
+            "_provider_custom_headers": backend_settings.get("custom_headers", ""),
         }
 
     def _request_keys(
