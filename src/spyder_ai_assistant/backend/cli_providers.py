@@ -269,8 +269,8 @@ class CliChatProvider(BaseChatProvider):
             )
             usage = {}
             try:
-                # ``text=True`` with both pipes means they are always text
-                # streams; the narrowing only silences the type checker.
+                # ``text=True`` with the three pipes means they are always
+                # text streams; the narrowing only silences the type checker.
                 stdin = cast("io.TextIOBase", process.stdin)
                 stdout = cast("io.TextIOBase", process.stdout)
                 stderr = cast("io.TextIOBase", process.stderr)
