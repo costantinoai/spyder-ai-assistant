@@ -6,7 +6,7 @@
 #   3. This workflow automatically:
 #      a. Builds the sdist and wheel
 #      b. Publishes to PyPI via trusted publishing (OIDC)
-#      c. Creates a GitHub Release from the tag
+#      c. Creates a GitHub Release from the tag, unless one exists already
 #
 # Uses PyPI Trusted Publisher (OIDC) — no API tokens needed.
 # Configure once at: https://pypi.org/manage/project/spyder-ai-assistant/settings/publishing/
@@ -78,7 +78,14 @@ jobs:
         env:
           TAG_NAME: ${{ github.ref_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # A release published on GitHub creates the tag that starts this
+        # workflow, so the release can exist by the time this step runs
+        # (v0.9.2 did, and the step failed on it).
         run: |
-          gh release create "$TAG_NAME" \
-            --title "$TAG_NAME" \
-            --generate-notes
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --silent 2> /dev/null; then
+            echo "Release $TAG_NAME exists already."
+          else
+            gh release create "$TAG_NAME" \
+              --title "$TAG_NAME" \
+              --generate-notes
+          fi
