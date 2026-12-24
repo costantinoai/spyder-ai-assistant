@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import cast
 
 import httpx
 
@@ -705,8 +706,9 @@ class ChatProviderRegistry:
             legacy_base_url=self._settings.get("openai_compatible_base_url", ""),
             legacy_api_key=self._settings.get("openai_compatible_api_key", ""),
         )
-        # Ollama is always present.
-        providers = {
+        # Ollama is always present. The dict is typed with the base class
+        # because it also holds the compatible and CLI providers below.
+        providers: dict[str, BaseChatProvider] = {
             OllamaChatProvider.provider_id: OllamaChatProvider(
                 self._settings.get("ollama_host", DEFAULT_OLLAMA_HOST)
             )
