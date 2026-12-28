@@ -3,7 +3,7 @@
 All notable changes to spyder-ai-assistant. Newest release first. Each
 release lists what was added, changed, fixed or removed, as a user sees it.
 
-## Unreleased
+## 0.10.0 - 2026-12-28
 
 ### Added
 
