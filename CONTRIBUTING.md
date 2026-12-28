@@ -30,7 +30,7 @@ Then open **View > Panes > AI Chat**.
 |---|---|
 | Python | 3.11 or later |
 | Spyder | 6.0.0 or later (developed on 6.1.3, PyQt5) |
-| `ollama` | 0.4.0 or later |
+| `ollama` | 0.5.3 or later |
 | `mcp` | 1.26.0 or later, below 2 |
 | `starlette`, `uvicorn`, `PyYAML` | see `pyproject.toml` |
 

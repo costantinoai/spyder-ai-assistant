@@ -51,6 +51,8 @@ from spyder_ai_assistant.utils.assistant_settings import (
     NATIVE_POPUP_POLICIES,
     NATIVE_POPUP_POLICY_DESCRIPTIONS,
     NATIVE_POPUP_POLICY_LABELS,
+    THINKING_LEVEL_LABELS,
+    THINKING_LEVELS,
     AssistantSettings,
 )
 from spyder_ai_assistant.utils.chat_inference import decode_chat_temperature_conf
@@ -406,7 +408,7 @@ class AssistantSettingsDialog(QDialog):
         return provider_group
 
     def _build_chat_defaults_group(self, parent):
-        """Return the Chat defaults group: temperature and token budget.
+        """Return the Chat defaults group: temperature, token budget, thinking.
 
         The title names "all tabs" because these are the values a new chat
         tab starts from, not the setting of whichever tab is open.
@@ -426,6 +428,16 @@ class AssistantSettingsDialog(QDialog):
         self.chat_max_tokens_spin.setSingleStep(64)
         chat_form.addRow("Temperature", self.chat_temperature_spin)
         chat_form.addRow("Max tokens", self.chat_max_tokens_spin)
+        # The thinking level, each entry carrying its stored value.
+        self.chat_thinking_combo = QComboBox(chat_group)
+        for level in THINKING_LEVELS:
+            self.chat_thinking_combo.addItem(THINKING_LEVEL_LABELS[level], level)
+        self.chat_thinking_combo.setToolTip(
+            "How long a thinking model reasons before it answers. The reasoning "
+            "counts toward Max tokens, so a high level needs a larger budget. "
+            "Used with Ollama; models that do not think ignore it."
+        )
+        chat_form.addRow("Thinking", self.chat_thinking_combo)
         return chat_group
 
     def _build_completion_defaults_group(self, parent):
@@ -1246,6 +1258,9 @@ class AssistantSettingsDialog(QDialog):
             decode_chat_temperature_conf(settings["chat_temperature"])
         )
         self.chat_max_tokens_spin.setValue(settings["max_tokens"])
+        self.chat_thinking_combo.setCurrentIndex(
+            self.chat_thinking_combo.findData(settings["chat_thinking"])
+        )
         # Ghost text on or off, and whether it only comes on request; the
         # delays are greyed out right away to match.
         self.completions_enabled_checkbox.setChecked(settings["completions_enabled"])
@@ -1476,13 +1491,14 @@ class AssistantSettingsDialog(QDialog):
         Returns
         -------
         dict
-            The chat temperature (stored as tenths) and token budget, the
-            completion switches and defaults, project access, skills and
+            The chat temperature (stored as tenths), token budget and thinking
+            level, the completion switches and defaults, project access, skills and
             model discovery.
         """
         return {
             "chat_temperature": int(round(self.chat_temperature_spin.value() * 10)),
             "max_tokens": int(self.chat_max_tokens_spin.value()),
+            "chat_thinking": self.chat_thinking_combo.currentData(),
             "completions_enabled": bool(self.completions_enabled_checkbox.isChecked()),
             "completion_manual_only": bool(self.manual_only_checkbox.isChecked()),
             "project_tools_enabled": bool(self.project_tools_checkbox.isChecked()),

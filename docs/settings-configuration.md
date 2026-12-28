@@ -44,8 +44,11 @@ The list holds the models found on Ollama, on your provider profiles and on loca
 |---|---|---|---|
 | Temperature | `chat_temperature` | 0.5 | 0.0 to 2.0 |
 | Max tokens | `max_tokens` | 1024 | 64 to 8192 |
+| Thinking | `chat_thinking` | `low` | `low`, `medium`, `high`, `default` |
 
-A tab can override both in **Tab settings...**. The configuration file stores the temperature multiplied by 10, so 0.5 is saved as `5`.
+**Thinking** sets how long a thinking model reasons before it answers; `default` leaves it to the model. The reasoning counts toward Max tokens, so raise that too with a high level. It is used with Ollama only, and models that do not think ignore it.
+
+A tab can override the temperature and the max tokens in **Tab settings...**. The configuration file stores the temperature multiplied by 10, so 0.5 is saved as `5`.
 
 **System prompt** (`chat_system_prompt`)
 

@@ -3,6 +3,21 @@
 All notable changes to spyder-ai-assistant. Newest release first. Each
 release lists what was added, changed, fixed or removed, as a user sees it.
 
+## Unreleased
+
+### Added
+
+- **Thinking** in the chat defaults: how long a thinking model reasons before
+  it answers (low, medium, high, or the model's own default). It is used with
+  Ollama; models that do not think ignore it.
+
+### Changed
+
+- Thinking models on Ollama now answer at the low level unless you choose
+  another. At their own level the reasoning could use up Max tokens and cut
+  the answer short.
+- The `ollama` Python package must be 0.5.3 or newer (was 0.4.0).
+
 ## 0.9.2 - 2026-12-23
 
 ### Added

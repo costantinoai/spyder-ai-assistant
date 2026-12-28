@@ -18,7 +18,7 @@ from spyder_ai_assistant.utils.provider_profiles import (
     build_request_headers,
     compatible_api_url,
 )
-from ollama import Client
+from ollama import Client, ResponseError
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +246,25 @@ def _looks_like_empty_completion_meta(text):
     return stripped in fence_only
 
 
+def _refuses_thinking(error):
+    """Whether Ollama rejected a chat because of its thinking level.
+
+    A model without thinking answers 400, "<model> does not support thinking";
+    one that only knows on and off names the level it does not support.
+
+    Parameters
+    ----------
+    error : ollama.ResponseError
+        The error of the chat request.
+
+    Returns
+    -------
+    bool
+        True when the same request without a level can work.
+    """
+    return error.status_code == 400 and "think" in str(error).lower()
+
+
 class OllamaClient:
     """Stateless client for communicating with the Ollama API.
 
@@ -276,6 +295,8 @@ class OllamaClient:
         )
         # Track models that don't support FIM (suffix) to avoid retrying
         self._fim_unsupported_models = set()
+        # And models that refuse a thinking level, for the same reason
+        self._think_unsupported_models = set()
 
     @property
     def host(self):
@@ -378,6 +399,9 @@ class OllamaClient:
             model: Ollama model name (e.g., "gpt-oss-20b-abliterated").
             messages: Conversation history as list of role/content dicts.
             options: Model parameters dict (temperature, num_predict, etc.).
+                ``think`` is the thinking level ("low", "medium", "high"), or
+                None to leave it to the model; a model that refuses it is
+                asked again without it.
 
         Yields:
             Dict with keys:
@@ -392,12 +416,48 @@ class OllamaClient:
             ollama.ResponseError: Model not found or server error.
             ConnectionError: Ollama server is unreachable.
         """
+        # The thinking level is a field of the request, not a model parameter.
+        options = dict(options or {})
+        think = options.pop("think", None)
+        if model in self._think_unsupported_models:
+            think = None
+        try:
+            yield from self._stream_answer(model, messages, options, think)
+        except ResponseError as error:
+            # Ollama refuses the level before it writes anything, so nothing
+            # has been shown yet and the same question can be asked again.
+            if think is None or not _refuses_thinking(error):
+                raise
+            logger.info("Model %s refuses a thinking level, sending none", model)
+            self._think_unsupported_models.add(model)
+            yield from self._stream_answer(model, messages, options, None)
+
+    def _stream_answer(self, model, messages, options, think):
+        """Stream one chat answer from Ollama, as :meth:`chat_stream` yields it.
+
+        Parameters
+        ----------
+        model : str
+            Ollama model name.
+        messages : list of dict
+            Conversation history.
+        options : dict
+            Model parameters, without the thinking level.
+        think : str or None
+            Thinking level, None to send none.
+
+        Yields
+        ------
+        dict
+            ``content`` and ``done``; the last one also the token counts.
+        """
         # Ask for a streamed answer and keep the model loaded afterwards.
         stream = self._client.chat(
             model=model,
             messages=messages,
             stream=True,
-            options=options or {},
+            think=think,
+            options=options,
             keep_alive=MODEL_KEEP_ALIVE,
         )
         for chunk in stream:
@@ -598,8 +658,6 @@ class OllamaClient:
         ollama.ResponseError
             Any other server error.
         """
-        from ollama import ResponseError
-
         try:
             response = self._client.generate(
                 model=model,

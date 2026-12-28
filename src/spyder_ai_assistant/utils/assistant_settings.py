@@ -92,6 +92,19 @@ NATIVE_POPUP_POLICY_DESCRIPTIONS = {
     ),
 }
 DEFAULT_NATIVE_POPUP_POLICY = NATIVE_POPUP_POLICY_AI_FIRST
+# How long a thinking model reasons before it answers a chat. The reasoning
+# counts toward "Max tokens", so at a model's own (often highest) level it can
+# leave no room for the answer; low is therefore the default. The first three
+# are Ollama's levels; "default" sends none and leaves the choice to the model.
+THINKING_MODEL_DEFAULT = "default"
+THINKING_LEVELS = ("low", "medium", "high", THINKING_MODEL_DEFAULT)
+THINKING_LEVEL_LABELS = {
+    "low": "Low (fastest answers)",
+    "medium": "Medium",
+    "high": "High",
+    THINKING_MODEL_DEFAULT: "Model's own default",
+}
+DEFAULT_THINKING_LEVEL = "low"
 # Default system prompt and the prompt templates of the editor actions;
 # ``{filename}`` and ``{code}`` are filled in when an action runs.
 DEFAULT_CHAT_SYSTEM_PROMPT = (
@@ -176,6 +189,7 @@ ASSISTANT_CONF_DEFAULTS = {
     "chat_temperature": 5,
     "completion_temperature": DEFAULT_COMPLETION_TEMPERATURE,
     "max_tokens": DEFAULT_CHAT_MAX_TOKENS,
+    "chat_thinking": DEFAULT_THINKING_LEVEL,
     "completion_max_tokens": DEFAULT_COMPLETION_MAX_TOKENS,
     "completions_enabled": DEFAULT_COMPLETIONS_ENABLED,
     # Suggestions only when asked for. Deliberately not in
@@ -646,6 +660,12 @@ def _normalize_generation_options(values):
         max_tokens=normalize_chat_max_tokens(
             values.get("max_tokens", DEFAULT_CHAT_MAX_TOKENS)
         ),
+        # How long a thinking model reasons before it answers.
+        chat_thinking=_normalize_choice(
+            values.get("chat_thinking", DEFAULT_THINKING_LEVEL),
+            THINKING_LEVELS,
+            DEFAULT_THINKING_LEVEL,
+        ),
         completion_max_tokens=bounded_int(
             values.get(
                 "completion_max_tokens",
@@ -934,6 +954,7 @@ class AssistantSettings:
     chat_temperature: int = 5
     completion_temperature: float = DEFAULT_COMPLETION_TEMPERATURE
     max_tokens: int = DEFAULT_CHAT_MAX_TOKENS
+    chat_thinking: str = DEFAULT_THINKING_LEVEL
     completion_max_tokens: int = DEFAULT_COMPLETION_MAX_TOKENS
     completions_enabled: bool = DEFAULT_COMPLETIONS_ENABLED
     completion_manual_only: bool = False
@@ -1078,11 +1099,15 @@ class AssistantSettings:
         Returns
         -------
         dict
-            ``temperature`` and ``num_predict`` (maximum tokens).
+            ``temperature``, ``num_predict`` (maximum tokens) and ``think``
+            (the thinking level, None to leave it to the model).
         """
+        # "Model's own default" means that no level is sent at all.
+        think = self.chat_thinking
         return {
             "temperature": self.chat_temperature_display_value(),
             "num_predict": normalize_chat_max_tokens(self.max_tokens),
+            "think": None if think == THINKING_MODEL_DEFAULT else think,
         }
 
     def chat_provider_settings(self):

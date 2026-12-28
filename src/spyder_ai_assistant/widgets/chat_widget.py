@@ -2713,6 +2713,8 @@ class ChatWidget(PluginMainWidget):
         return {
             "temperature": metadata["temperature"],
             "num_predict": metadata["num_predict"],
+            # One level for all tabs; only the Ollama client uses it.
+            "think": self._chat_default_options()["think"],
         }
 
     def _regenerate_last_turn(self):

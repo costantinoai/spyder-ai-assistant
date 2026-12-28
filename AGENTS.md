@@ -61,7 +61,7 @@ Rules for these files:
 | Python | 3.11 (package requires `>=3.11`) | `pyproject.toml` |
 | Spyder | 6.1.3 (package requires `>=6.0.0`) | installed in `spyder-ai` |
 | Qt | PyQt5 5.15.11 through `qtpy` 2.4.3; import from `qtpy`, never from `PyQt5` | installed in `spyder-ai` |
-| `ollama` Python package | 0.6.1 (package requires `>=0.4.0`) | installed in `spyder-ai` |
+| `ollama` Python package | 0.6.1 (package requires `>=0.5.3`) | installed in `spyder-ai` |
 | `mcp` | 1.27.0 (package requires `>=1.26.0,<2`) | installed in `spyder-ai` |
 | Default Ollama host | `http://localhost:11434` | `utils/constants.py` |
 | Default chat and completion model | `qwen3-coder-next` | `utils/assistant_settings.py` |
