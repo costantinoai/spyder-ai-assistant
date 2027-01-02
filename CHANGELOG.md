@@ -3,6 +3,17 @@
 All notable changes to spyder-ai-assistant. Newest release first. Each
 release lists what was added, changed, fixed or removed, as a user sees it.
 
+## Unreleased
+
+### Fixed
+
+- Tool requests that a model mixes with other text now run. Small models often
+  write a sentence before the request, and some lose its opening tag on the
+  way through Ollama: the first was refused, the second was shown as the
+  answer. The text around the request is left out of the chat (#21).
+- When a request cannot be read, the model is told what is wrong and shown the
+  right form, instead of a message that read as if the tools were unavailable.
+
 ## 0.10.0 - 2026-12-28
 
 ### Added

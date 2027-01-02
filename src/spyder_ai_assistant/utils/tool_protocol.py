@@ -6,11 +6,46 @@ runtime dispatch chain and every MCP tool registration. Spelled once here, a
 typo fails at import as a missing name instead of passing silently as an
 "unsupported tool", and a new tool is added in one place.
 
-This module owns the spellings. It imports nothing so every layer can use it,
+This module owns the spellings, including how a request is written in a model
+reply. It imports nothing from the package, so every layer can use it,
 including the latency-sensitive completion path.
 """
 
 from __future__ import annotations
+
+import json
+
+# --- The request block of a chat reply -------------------------------------
+
+# The XML-like tag that wraps a tool request in a model reply.
+RUNTIME_REQUEST_TAG = "spyder-runtime-request"
+
+
+def format_request_block(tool, args):
+    """Write one tool request the way the model is asked to write it.
+
+    The prompt examples, the error that corrects a model and the request kept
+    in the turn's history all come from here, so the model only ever sees one
+    form.
+
+    Parameters
+    ----------
+    tool : str
+        The tool name.
+    args : dict
+        The tool's arguments.
+
+    Returns
+    -------
+    str
+        The opening tag, the request as one line of JSON, the closing tag.
+    """
+    # Compact JSON, with non-ASCII text left readable for the model.
+    payload = json.dumps(
+        {"tool": tool, "args": args}, ensure_ascii=False, separators=(",", ":")
+    )
+    return f"<{RUNTIME_REQUEST_TAG}>\n{payload}\n</{RUNTIME_REQUEST_TAG}>"
+
 
 # --- Project and git tools -------------------------------------------------
 

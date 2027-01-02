@@ -37,6 +37,10 @@ from spyder_ai_assistant.utils.chat_persistence import current_timestamp
 from spyder_ai_assistant.utils.config_files import spyder_conf_path, write_json_atomic
 from spyder_ai_assistant.utils.project_files import resolve_project_path
 from spyder_ai_assistant.utils.skill_library import IGNORED_ENTRY_NAMES
+from spyder_ai_assistant.utils.tool_protocol import (
+    TOOL_SKILL_RUN_SCRIPT,
+    format_request_block,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -584,19 +588,13 @@ def build_skill_script_instructions(record, scripts_enabled=True):
     if not record or not scripts_enabled:
         return ""
 
-    from spyder_ai_assistant.utils.runtime_bridge import RUNTIME_REQUEST_TAG
-    from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_RUN_SCRIPT
-
-    # The example request uses the first script so it is copyable as is.
     scripts = list_runnable_scripts(record)
     if not scripts:
         return ""
 
-    example = (
-        f"<{RUNTIME_REQUEST_TAG}>\n"
-        f'{{"tool":"{TOOL_SKILL_RUN_SCRIPT}","args":'
-        f'{{"path":"{scripts[0]}","arguments":[]}}}}\n'
-        f"</{RUNTIME_REQUEST_TAG}>"
+    # The example request uses the first script so it is copyable as is.
+    example = format_request_block(
+        TOOL_SKILL_RUN_SCRIPT, {"path": scripts[0], "arguments": []}
     )
     return (
         f"The active skill bundles scripts you may ask to run: "

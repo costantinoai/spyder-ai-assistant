@@ -14,6 +14,7 @@ from functools import partial
 
 from spyder_ai_assistant.utils.runtime_bridge import (
     MAX_RUNTIME_TOOL_CALLS_PER_TURN,
+    REQUEST_FORM_NOTE,
     format_runtime_observation,
     parse_runtime_request,
 )
@@ -347,16 +348,21 @@ class TurnController:
                 ),
             }
 
-        # A request the parser could not read is refused with its error.
+        # A request the parser could not read is refused with its error and
+        # the right form. The shell fields are left out: reporting them as
+        # unavailable reads as if the tools themselves did not work.
         if not runtime_request.get("valid"):
             logger.warning(
                 "Rejected malformed runtime request: %s",
-                runtime_request.get("error", "unknown error"),
+                runtime_request["error"],
             )
-            return self._unavailable_result(
-                "runtime.invalid_request",
-                runtime_request.get("error", "Malformed runtime request."),
-            )
+            return {
+                "ok": False,
+                "tool": "runtime.invalid_request",
+                "payload": {},
+                "query_note": REQUEST_FORM_NOTE,
+                "error": runtime_request["error"],
+            }
 
         # Without an executor no tool can run.
         if self.runtime_request_executor is None:
