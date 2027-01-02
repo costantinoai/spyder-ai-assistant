@@ -17,8 +17,12 @@ from spyder_ai_assistant.utils.runtime_context import (
 from spyder_ai_assistant.utils.tool_protocol import (
     PROJECT_EDIT_TOOL_NAMES,
     PROJECT_TOOL_NAMES,
+    RUNTIME_REQUEST_TAG,
     RUNTIME_TOOL_NAMES,
     SKILL_TOOL_NAMES,
+    TOOL_PROJECT_PROPOSE_EDIT,
+    TOOL_PROJECT_READ_FILE,
+    format_request_block,
     is_project_tool,
     TOOL_RUNTIME_GET_CONSOLE_TAIL,
     TOOL_RUNTIME_GET_LATEST_ERROR,
@@ -29,8 +33,6 @@ from spyder_ai_assistant.utils.tool_protocol import (
     TOOL_RUNTIME_STATUS,
 )
 
-# The XML-like tag that wraps a tool request in a model reply.
-RUNTIME_REQUEST_TAG = "spyder-runtime-request"
 # Upper bound on tool round trips in one chat turn, so a model that keeps
 # asking cannot loop forever.
 MAX_RUNTIME_TOOL_CALLS_PER_TURN = 4
@@ -46,15 +48,23 @@ REQUESTABLE_TOOL_NAMES = (
     RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES + PROJECT_EDIT_TOOL_NAMES
 )
 
-# A whole reply that is exactly one request block with a JSON object inside;
-# DOTALL lets the JSON span several lines.
-_REQUEST_RE = re.compile(
-    rf"^\s*<{RUNTIME_REQUEST_TAG}>\s*(\{{.*\}})\s*</{RUNTIME_REQUEST_TAG}>\s*$",
-    re.DOTALL,
+# Mark a request in a reply, whatever stands around it.
+_OPENING_TAG = f"<{RUNTIME_REQUEST_TAG}>"
+_CLOSING_TAG = f"</{RUNTIME_REQUEST_TAG}>"
+# The start of a request object whose opening tag is missing.
+_UNTAGGED_REQUEST_RE = re.compile(r'\{\s*"tool"\s*:')
+# What may follow such an object at the end of a reply: white space, the end
+# of a code fence and a closing tag.
+_REQUEST_TAIL_RE = re.compile(rf"[\s`]*(?:{_CLOSING_TAG}[\s`]*)?")
+# Reads one JSON object and ignores what follows it. ``strict=False`` accepts
+# line breaks inside strings, which models write in file edits instead of \n.
+_REQUEST_DECODER = json.JSONDecoder(strict=False)
+
+# Sent with the refusal of a request that could not be read. The names are
+# placeholders, so the note does not suggest one particular tool.
+REQUEST_FORM_NOTE = "Write a request in exactly this form:\n" + format_request_block(
+    "tool.name", {"argument": "value"}
 )
-# Any opening or closing request tag, used to tell a (possibly malformed)
-# request apart from an ordinary answer.
-_TAG_RE = re.compile(rf"</?{RUNTIME_REQUEST_TAG}>")
 
 
 def build_project_tools_instructions():
@@ -69,10 +79,9 @@ def build_project_tools_instructions():
     # List every project tool, then show one complete request the model
     # can copy.
     tool_names = "\n".join(f"- {tool_name}" for tool_name in PROJECT_TOOL_NAMES)
-    example = (
-        f"<{RUNTIME_REQUEST_TAG}>\n"
-        '{"tool":"project.read_file","args":{"path":"src/app.py","start_line":1,"end_line":120}}\n'
-        f"</{RUNTIME_REQUEST_TAG}>"
+    example = format_request_block(
+        TOOL_PROJECT_READ_FILE,
+        {"path": "src/app.py", "start_line": 1, "end_line": 120},
     )
     return (
         "Read-only project access is available through the same request "
@@ -102,11 +111,13 @@ def build_project_edit_instructions():
     """
     # One concrete request, with escaped newlines, because malformed JSON is
     # the most common way a proposal fails.
-    example = (
-        f"<{RUNTIME_REQUEST_TAG}>\n"
-        '{"tool":"project.propose_edit","args":{"path":"src/app.py",'
-        '"old_text":"    return total\\n","new_text":"    return round(total, 2)\\n"}}\n'
-        f"</{RUNTIME_REQUEST_TAG}>"
+    example = format_request_block(
+        TOOL_PROJECT_PROPOSE_EDIT,
+        {
+            "path": "src/app.py",
+            "old_text": "    return total\n",
+            "new_text": "    return round(total, 2)\n",
+        },
     )
     return (
         "You can propose a change to a file in the project with "
@@ -152,11 +163,7 @@ def build_runtime_bridge_instructions(
     """
     # The runtime tool list and one example request block.
     tool_names = "\n".join(f"- {tool_name}" for tool_name in RUNTIME_TOOL_NAMES)
-    example = (
-        f"<{RUNTIME_REQUEST_TAG}>\n"
-        '{"tool":"runtime.inspect_variable","args":{"name":"df"}}\n'
-        f"</{RUNTIME_REQUEST_TAG}>"
-    )
+    example = format_request_block(TOOL_RUNTIME_INSPECT_VARIABLE, {"name": "df"})
     # The runtime rules come first; the optional project sections are
     # appended after a blank line when they are switched on.
     return (
@@ -197,11 +204,12 @@ def build_runtime_bridge_instructions(
 
 
 def parse_runtime_request(text):
-    """Parse one runtime request block from a model response.
+    """Take the tool request out of one model reply.
 
-    Returns ``None`` when the response is a normal assistant answer.
-    Returns a dict with ``valid`` plus either ``tool``/``args`` or ``error``
-    when the response appears to be a runtime request block.
+    The model is asked to send the request block alone. Small models often
+    write a sentence before it, and a server that looks for tool calls itself
+    may remove the opening tag, so the request is taken out of whatever
+    surrounds it instead of being refused for it.
 
     Parameters
     ----------
@@ -211,56 +219,114 @@ def parse_runtime_request(text):
     Returns
     -------
     dict or None
-        ``None`` for a normal answer, otherwise the parse result described
-        above, always with ``raw_text`` holding the stripped reply.
+        ``None`` for an ordinary answer. Otherwise ``valid`` and ``raw_text``
+        plus ``tool``, ``args`` and ``alone``, or ``error`` when the request
+        cannot be served. ``raw_text`` is what the turn's history keeps as the
+        model's message: the request alone, or the whole reply when it is not
+        valid. ``alone`` says whether the reply was the request block and
+        nothing else; otherwise the model may only have been quoting it.
     """
-    # An empty reply is not a request.
     stripped = (text or "").strip()
-    if not stripped:
-        return None
 
-    # No request tag anywhere: an ordinary answer.
-    if not _TAG_RE.search(stripped):
-        return None
+    # Without the opening tag only a request that ends the reply counts.
+    tag_start = stripped.find(_OPENING_TAG)
+    if tag_start < 0:
+        payload = _untagged_request(stripped)
+        if payload is None:
+            return None
+        return _checked_request(payload, stripped, alone=False)
 
-    # A tag is present, so the reply must be exactly one well-formed block;
-    # anything else is reported back to the model as an invalid request.
-    match = _REQUEST_RE.fullmatch(stripped)
-    if not match:
-        return _invalid_request(
-            "Runtime requests must be the only content in the assistant "
-            "message and must use valid JSON inside the request block.",
-            stripped,
-        )
-
-    # The block content must be valid JSON.
+    # With the tag, the request is the first JSON object after it. Anything
+    # around that object, further requests included, is dropped: one tool
+    # runs at a time, and the model goes on from that tool's result.
+    start = stripped.find("{", tag_start)
+    if start < 0:
+        return _invalid_request("The request block has no JSON object.", stripped)
     try:
-        payload = json.loads(match.group(1))
+        payload, end = _REQUEST_DECODER.raw_decode(stripped, start)
     except json.JSONDecodeError as error:
         return _invalid_request(f"Invalid runtime request JSON: {error}", stripped)
 
-    tool = payload.get("tool")
-    args = payload.get("args", {})
+    # Alone means that only the two tags stand around the object.
+    around = (stripped[:start].strip(), stripped[end:].strip())
+    return _checked_request(
+        payload, stripped, alone=around == (_OPENING_TAG, _CLOSING_TAG)
+    )
 
+
+def _untagged_request(text):
+    """Return the request object that ends a reply without an opening tag.
+
+    JSON is also ordinary answer content, so it is read as a request only when
+    nothing follows it and it names a tool of this plugin.
+
+    Parameters
+    ----------
+    text : str
+        The stripped reply.
+
+    Returns
+    -------
+    dict or None
+        The decoded object, or None when the reply is an ordinary answer.
+    """
+    # Try each place where a request object could start, first one first: a
+    # later match may be text inside the arguments of an earlier one.
+    for match in _UNTAGGED_REQUEST_RE.finditer(text):
+        try:
+            payload, end = _REQUEST_DECODER.raw_decode(text, match.start())
+        except json.JSONDecodeError:
+            continue
+        if (
+            _REQUEST_TAIL_RE.fullmatch(text, end)
+            and payload["tool"] in REQUESTABLE_TOOL_NAMES
+        ):
+            return payload
+    return None
+
+
+def _checked_request(payload, reply, alone):
+    """Check the tool and arguments of a decoded request.
+
+    Parameters
+    ----------
+    payload : dict
+        The decoded request object.
+    reply : str
+        The stripped reply it came from.
+    alone : bool
+        Whether the reply was the request block and nothing else.
+
+    Returns
+    -------
+    dict
+        The parse result described in :func:`parse_runtime_request`.
+    """
     # Only tools the frontend knows how to answer are accepted.
+    tool = payload.get("tool")
     if tool not in REQUESTABLE_TOOL_NAMES:
         return _invalid_request(
             f"Unsupported tool: {tool!r}. "
             f"Allowed tools: {', '.join(REQUESTABLE_TOOL_NAMES)}",
-            stripped,
+            reply,
         )
 
     # A null ``args`` means "no arguments"; any other non-object is invalid.
+    args = payload.get("args")
     if args is None:
         args = {}
     if not isinstance(args, dict):
-        return _invalid_request("Runtime request args must be a JSON object.", stripped)
+        return _invalid_request("Runtime request args must be a JSON object.", reply)
 
+    # The history gets the request in its proper form, without the prose: the
+    # person does not see that prose either, and the model's next request
+    # follows the example of its last one.
     return {
         "valid": True,
         "tool": tool,
         "args": args,
-        "raw_text": stripped,
+        "alone": alone,
+        "raw_text": format_request_block(tool, args),
     }
 
 

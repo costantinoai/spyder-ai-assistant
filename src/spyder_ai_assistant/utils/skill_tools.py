@@ -31,7 +31,11 @@ from spyder_ai_assistant.utils.skill_library import (
     IGNORED_ENTRY_NAMES,
     SKILL_FILENAME,
 )
-from spyder_ai_assistant.utils.tool_protocol import TOOL_SKILL_READ_FILE, tool_result
+from spyder_ai_assistant.utils.tool_protocol import (
+    TOOL_SKILL_READ_FILE,
+    format_request_block,
+    tool_result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -380,8 +384,6 @@ def build_skill_tools_instructions(record):
     if not record:
         return ""
 
-    from spyder_ai_assistant.utils.runtime_bridge import RUNTIME_REQUEST_TAG
-
     # Offer only the files the tool would actually read.
     inventory = [
         entry
@@ -393,11 +395,8 @@ def build_skill_tools_instructions(record):
         # should not be told about a tool it cannot use.
         return ""
 
-    example = (
-        f"<{RUNTIME_REQUEST_TAG}>\n"
-        f'{{"tool":"{TOOL_SKILL_READ_FILE}","args":{{"path":"{inventory[0]}"}}}}\n'
-        f"</{RUNTIME_REQUEST_TAG}>"
-    )
+    # The example request names the first file so it is copyable as is.
+    example = format_request_block(TOOL_SKILL_READ_FILE, {"path": inventory[0]})
     return (
         f"The active skill '{record.get('name', '')}' bundles files you may "
         "read through the same request block, by relative path:\n"
