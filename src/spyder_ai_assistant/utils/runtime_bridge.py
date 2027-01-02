@@ -48,13 +48,14 @@ REQUESTABLE_TOOL_NAMES = (
     RUNTIME_TOOL_NAMES + PROJECT_TOOL_NAMES + SKILL_TOOL_NAMES + PROJECT_EDIT_TOOL_NAMES
 )
 
-# Marks a request in a reply, whatever stands around it.
+# Mark a request in a reply, whatever stands around it.
 _OPENING_TAG = f"<{RUNTIME_REQUEST_TAG}>"
+_CLOSING_TAG = f"</{RUNTIME_REQUEST_TAG}>"
 # The start of a request object whose opening tag is missing.
 _UNTAGGED_REQUEST_RE = re.compile(r'\{\s*"tool"\s*:')
 # What may follow such an object at the end of a reply: white space, the end
 # of a code fence and a closing tag.
-_REQUEST_TAIL_RE = re.compile(rf"[\s`]*(?:</{RUNTIME_REQUEST_TAG}>[\s`]*)?")
+_REQUEST_TAIL_RE = re.compile(rf"[\s`]*(?:{_CLOSING_TAG}[\s`]*)?")
 # Reads one JSON object and ignores what follows it. ``strict=False`` accepts
 # line breaks inside strings, which models write in file edits instead of \n.
 _REQUEST_DECODER = json.JSONDecoder(strict=False)
@@ -219,9 +220,11 @@ def parse_runtime_request(text):
     -------
     dict or None
         ``None`` for an ordinary answer. Otherwise ``valid`` and ``raw_text``
-        plus ``tool`` and ``args``, or ``error`` when the request cannot be
-        served. ``raw_text`` is what the turn's history keeps as the model's
-        message: the request alone, or the whole reply when it is not valid.
+        plus ``tool``, ``args`` and ``alone``, or ``error`` when the request
+        cannot be served. ``raw_text`` is what the turn's history keeps as the
+        model's message: the request alone, or the whole reply when it is not
+        valid. ``alone`` says whether the reply was the request block and
+        nothing else; otherwise the model may only have been quoting it.
     """
     stripped = (text or "").strip()
 
@@ -229,7 +232,9 @@ def parse_runtime_request(text):
     tag_start = stripped.find(_OPENING_TAG)
     if tag_start < 0:
         payload = _untagged_request(stripped)
-        return None if payload is None else _checked_request(payload, stripped)
+        if payload is None:
+            return None
+        return _checked_request(payload, stripped, alone=False)
 
     # With the tag, the request is the first JSON object after it. Anything
     # around that object, further requests included, is dropped: one tool
@@ -238,10 +243,15 @@ def parse_runtime_request(text):
     if start < 0:
         return _invalid_request("The request block has no JSON object.", stripped)
     try:
-        payload, _end = _REQUEST_DECODER.raw_decode(stripped, start)
+        payload, end = _REQUEST_DECODER.raw_decode(stripped, start)
     except json.JSONDecodeError as error:
         return _invalid_request(f"Invalid runtime request JSON: {error}", stripped)
-    return _checked_request(payload, stripped)
+
+    # Alone means that only the two tags stand around the object.
+    around = (stripped[:start].strip(), stripped[end:].strip())
+    return _checked_request(
+        payload, stripped, alone=around == (_OPENING_TAG, _CLOSING_TAG)
+    )
 
 
 def _untagged_request(text):
@@ -275,7 +285,7 @@ def _untagged_request(text):
     return None
 
 
-def _checked_request(payload, reply):
+def _checked_request(payload, reply, alone):
     """Check the tool and arguments of a decoded request.
 
     Parameters
@@ -284,6 +294,8 @@ def _checked_request(payload, reply):
         The decoded request object.
     reply : str
         The stripped reply it came from.
+    alone : bool
+        Whether the reply was the request block and nothing else.
 
     Returns
     -------
@@ -313,6 +325,7 @@ def _checked_request(payload, reply):
         "valid": True,
         "tool": tool,
         "args": args,
+        "alone": alone,
         "raw_text": format_request_block(tool, args),
     }
 

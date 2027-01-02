@@ -998,8 +998,11 @@ class AIChatPlugin(SpyderDockablePlugin):
             on_result(self._skill_tools.error_result(TOOL_SKILL_RUN_SCRIPT, str(error)))
             return False
 
+        # A remembered approval counts only for a request the model sent on
+        # its own. One found inside other text may be a quote from a file or
+        # page somebody else wrote, so the person is asked about it.
         trust = load_trust_state()
-        if not script_approval_needed(trust, resolved):
+        if request.get("alone") and not script_approval_needed(trust, resolved):
             # Approved earlier, and the script has not changed since.
             logger.info(
                 "Skill script %s already approved; running it",
